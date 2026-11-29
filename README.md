@@ -17,7 +17,7 @@ vertrekken je huurders.
    | Sterren | Mensen | Ook nodig | Vrijgespeeld |
    | --- | --- | --- | --- |
    | ★★ | 80 | | 🛍️ Winkel (8), 🍽️ Restaurant (9), 🛡️ Beveiliging (B) |
-   | ★★★ | 250 | een 🛡️ beveiligingspost | 🛏️ Hotelkamer (0), 🚇 Metrostation (M) |
+   | ★★★ | 250 | een 🛡️ beveiligingspost | 🛏️ Hotelkamer (0), 🧹 Schoonmaak (C), 🚇 Metrostation (M) |
    | ★★★★ | 600 | een tevreden ⭐ VIP-bezoek | ⚡ Expreslift (E): sneller en groter |
    | ★★★★★ | 1200 | een 🚇 metrostation | Wereldtoren! |
 
@@ -33,8 +33,10 @@ vertrekken je huurders.
     - **Stroomstoring**: een uur lang staan alle liften stil.
     - **Brand**: **klik op het vuur** om de brandweer te bellen. Wacht je te lang, dan slaat het over en brandt de ruimte af.
 14. **🛡️ Beveiliging** (B): branden komen half zo vaak voor, slaan niet over en blussen kost de helft. Kost € 2.000 per dag.
-15. **📊 Geldoverzicht**: klik op je geld in de topbalk. Je ziet de laatste dagen en wat elke soort ruimte oplevert of kost.
-16. **🧨 Slopen** (X): klik op een ruimte, lift of trap. Je krijgt geen geld terug.
+15. **Prijs kiezen**: klik met 🔍 Bekijken op een kantoor, appartement of hotelkamer om de prijs te wisselen tussen laag, normaal en hoog. Laag (groen muntje) vult sneller en maakt huurders elke nacht blijer. Hoog (drie gouden muntjes) levert 40% meer op, maar huurders worden elke nacht ontevredener en nieuwe komen minder snel.
+16. **🧹 Schoonmaak** (C): na vertrek staat er *SCHOONMAKEN* op een hotelkamer. Pas als hij schoon is, kan er een nieuwe gast in. Zonder schoonmaakdienst gebeurt dat maar af en toe.
+17. **📊 Geldoverzicht**: klik op je geld in de topbalk. Je ziet de laatste dagen en wat elke soort ruimte oplevert of kost.
+18. **🧨 Slopen** (X): klik op een ruimte, lift of trap. Je krijgt geen geld terug.
 
 **Geluid**: het spel maakt zijn eigen muziek en geluidjes (zelf gegenereerd, geen opnames).
 Zet ze aan of uit via het menu (☰).

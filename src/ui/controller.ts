@@ -4,12 +4,12 @@ import type { Simulation } from '../game/sim';
 import type { Plan } from '../game/world';
 import { CELL_W, FLOOR_H, type Preview, type Renderer } from '../render/renderer';
 import { TOOL_KEYS, toolStars, type Hud, type Tool } from './hud';
-import { floorName, money, moodLabel, REASONS, ROOM_NAMES } from './strings';
+import { floorName, money, moodLabel, REASONS, RENT_LEVELS, ROOM_NAMES } from './strings';
 
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 3;
 const KEY_PAN_SPEED = 800; // screen pixels per second
-const ROOM_TOOLS: Tool[] = ['office', 'apartment', 'shop', 'restaurant', 'hotel', 'security', 'metro'];
+const ROOM_TOOLS: Tool[] = ['office', 'apartment', 'shop', 'restaurant', 'hotel', 'security', 'housekeeping', 'metro'];
 
 /** Turns mouse and keyboard input into camera moves and build actions. */
 export class Controller {
@@ -156,6 +156,7 @@ export class Controller {
       case 'restaurant':
       case 'hotel':
       case 'security':
+      case 'housekeeping':
       case 'metro': {
         const kind: RoomKind = this.tool;
         const x0 = w.roomLeft(kind, c.x);
@@ -184,6 +185,16 @@ export class Controller {
     this.refreshHover();
   }
 
+  private clickInspect(e: PointerEvent): void {
+    const c = this.cellAt(e.clientX, e.clientY);
+    const id = this.sim.world.cell(c.floor, c.x)?.occupant;
+    const room = id ? this.sim.world.rooms.get(id) : undefined;
+    if (room && this.sim.cycleRentLevel(room)) {
+      audio.play('click');
+      this.refreshHover();
+    }
+  }
+
   private onMove(e: PointerEvent): void {
     this.mouse = { x: e.clientX, y: e.clientY };
     if (this.pan) {
@@ -197,7 +208,10 @@ export class Controller {
 
   private onUp(e: PointerEvent): void {
     if (this.pan) {
+      const moved = Math.abs(e.clientX - this.pan.sx) + Math.abs(e.clientY - this.pan.sy);
       this.pan = null;
+      // A plain left click (no drag) with Bekijken changes the price of a room.
+      if (moved < 5 && e.button === 0 && this.tool === 'inspect') this.clickInspect(e);
       return;
     }
     if (!this.drag || e.button !== 0) return;
@@ -364,7 +378,7 @@ export class Controller {
       switch (room.kind) {
         case 'office':
         case 'apartment': {
-          const rent = `Huur ${money(sim.rentOf(room))} per dag`;
+          const rent = `Huur ${money(sim.rentOf(room))} per dag · prijs ${RENT_LEVELS[room.rentLevel]} (klik om te wijzigen)`;
           if (!room.rented) return `${name}\nTe huur. Wacht op een huurder als hij bereikbaar is.\n${rent}`;
           return `${name}\nVerhuurd · ${mood}\n${inside} van ${room.peopleIds.length} mensen binnen\n${rent}`;
         }
@@ -373,6 +387,10 @@ export class Controller {
           const spec = BALANCE.rooms[room.kind];
           return `${name}\nOpen ${spec.open[0]}:00 tot ${spec.open[1]}:00 · ${mood}\n${room.visitors} van ${spec.capacity} klanten binnen\nVandaag verdiend: ${money(room.earnedToday)}\nKosten ${money(spec.upkeepPerDay)} per dag`;
         }
+        case 'housekeeping': {
+          const spec = BALANCE.rooms.housekeeping;
+          return `${name}\nMaakt tussen ${spec.hours[0]}:00 en ${spec.hours[1]}:00 hotelkamers schoon (${spec.roomsPerHour} per uur)\nKosten ${money(spec.upkeepPerDay)} per dag`;
+        }
         case 'security':
           return `${name}\nBranden komen half zo vaak voor, slaan niet over en blussen kost de helft.\nKosten ${money(BALANCE.rooms.security.upkeepPerDay)} per dag`;
         case 'metro': {
@@ -380,7 +398,7 @@ export class Controller {
           return `${name}\nTreinen van ${Math.floor(spec.open[0])}:30 tot 24:00\nVandaag verdiend: ${money(room.earnedToday)}\nKosten ${money(spec.upkeepPerDay)} per dag`;
         }
         case 'hotel':
-          return `${name}\n${room.rented ? `Geboekt (${room.peopleIds.length} gast${room.peopleIds.length > 1 ? 'en' : ''})` : 'Vrij vannacht'} · ${mood}\n${money(BALANCE.rooms.hotel.incomePerNight)} per nacht`;
+          return `${name}\n${room.rented ? `Geboekt (${room.peopleIds.length} gast${room.peopleIds.length > 1 ? 'en' : ''})` : room.dirty ? 'Moet eerst schoongemaakt worden' : 'Vrij vannacht'} · ${mood}\n${money(sim.hotelPriceOf(room))} per nacht · prijs ${RENT_LEVELS[room.rentLevel]} (klik om te wijzigen)`;
       }
     }
     const shaft = cell.occupant ? w.shafts.get(cell.occupant) : undefined;

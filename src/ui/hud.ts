@@ -21,6 +21,7 @@ const LAYOUT: (Tool | null)[] = [
   'restaurant',
   'hotel',
   'security',
+  'housekeeping',
   'metro',
   null,
   'demolish',
@@ -40,6 +41,7 @@ export const TOOL_KEYS: Partial<Record<string, Tool>> = {
   e: 'express',
   m: 'metro',
   b: 'security',
+  c: 'housekeeping',
   x: 'demolish',
   Delete: 'demolish',
 };
@@ -86,6 +88,7 @@ function toolCost(tool: Tool): string {
     case 'restaurant':
     case 'hotel':
     case 'security':
+    case 'housekeeping':
     case 'metro':
       return money(BALANCE.rooms[tool].cost);
     default:

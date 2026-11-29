@@ -19,6 +19,7 @@ export const ROOM_NAMES: Record<RoomKind, string> = {
   hotel: 'Hotelkamer',
   metro: 'Metrostation',
   security: 'Beveiliging',
+  housekeeping: 'Schoonmaak',
 };
 
 export const TOOL_NAMES = {
@@ -35,6 +36,7 @@ export const TOOL_NAMES = {
   hotel: 'Hotelkamer',
   metro: 'Metro',
   security: 'Beveiliging',
+  housekeeping: 'Schoonmaak',
   demolish: 'Slopen',
 } as const;
 
@@ -52,6 +54,7 @@ export const TOOL_ICONS: Record<keyof typeof TOOL_NAMES, string> = {
   hotel: '🛏️',
   metro: '🚇',
   security: '🛡️',
+  housekeeping: '🧹',
   demolish: '🧨',
 };
 
@@ -69,6 +72,7 @@ export const TOOL_HINTS = {
   hotel: 'Klik om een hotelkamer te plaatsen. Gasten komen \'s avonds en betalen bij inchecken.',
   metro: 'Klik in een kelder om een metrostation te bouwen. Brengt veel bezoekers en is ook een ingang.',
   security: 'Klik om een beveiligingspost te plaatsen, ook in de lobby of kelder. Minder brand, en nodig voor ★★★.',
+  housekeeping: 'Klik om een schoonmaakdienst te plaatsen. Maakt hotelkamers na vertrek weer klaar voor nieuwe gasten.',
   demolish: 'Klik op iets om het te slopen. Je krijgt geen geld terug.',
 } as const;
 
@@ -94,7 +98,7 @@ export const STAR_TITLES = ['', 'Nieuwbouw', 'Buurtgebouw', 'Stadsicoon', 'Wolke
 /** What each star rating unlocks, shown when you earn it. */
 export const STAR_UNLOCKS: Record<number, string> = {
   2: 'Winkels, restaurants en beveiliging zijn vrijgespeeld!',
-  3: 'Hotelkamers en het metrostation zijn vrijgespeeld!',
+  3: 'Hotelkamers, schoonmaak en het metrostation zijn vrijgespeeld!',
   4: 'De expreslift is vrijgespeeld!',
   5: 'Je toren is wereldberoemd. Gefeliciteerd!',
 };
@@ -164,6 +168,8 @@ export const EVENT_CHIPS = {
   convention: '🎪 Zakenbeurs',
   blackout: '⚡ Stroomstoring',
 } as const;
+
+export const RENT_LEVELS = ['laag', 'normaal', 'hoog'];
 
 export function moodLabel(mood: number): string {
   if (mood >= 75) return 'Tevreden';
