@@ -539,3 +539,51 @@ button.primary {
     box-shadow: 0 0 0 4px rgba(255, 80, 60, 0.45);
   }
 }
+
+/* ---- Money overview ---- */
+
+.clickable {
+  cursor: pointer;
+}
+
+.clickable:hover .label {
+  color: var(--text);
+}
+
+#finance-body h3 {
+  margin: 14px 0 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+#finance-body table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+
+#finance-body th,
+#finance-body td {
+  padding: 3px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+#finance-body th:first-child,
+#finance-body td:first-child {
+  text-align: left;
+}
+
+#finance-body th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+#finance-body .pos {
+  color: var(--good);
+}
+
+#finance-body .neg {
+  color: var(--bad);
+}

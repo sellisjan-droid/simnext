@@ -1,5 +1,5 @@
 import type { RoomKind } from '../config/balance';
-import type { DayReport, EventMessage, SimTexts } from '../game/sim';
+import type { DayReport, EventMessage, SimTexts, StarNeed } from '../game/sim';
 import type { PlanReason } from '../game/world';
 
 /** All player-facing text. The game is in Dutch for now. */
@@ -18,6 +18,7 @@ export const ROOM_NAMES: Record<RoomKind, string> = {
   restaurant: 'Restaurant',
   hotel: 'Hotelkamer',
   metro: 'Metrostation',
+  security: 'Beveiliging',
 };
 
 export const TOOL_NAMES = {
@@ -33,6 +34,7 @@ export const TOOL_NAMES = {
   restaurant: 'Restaurant',
   hotel: 'Hotelkamer',
   metro: 'Metro',
+  security: 'Beveiliging',
   demolish: 'Slopen',
 } as const;
 
@@ -49,6 +51,7 @@ export const TOOL_ICONS: Record<keyof typeof TOOL_NAMES, string> = {
   restaurant: '🍽️',
   hotel: '🛏️',
   metro: '🚇',
+  security: '🛡️',
   demolish: '🧨',
 };
 
@@ -65,6 +68,7 @@ export const TOOL_HINTS = {
   restaurant: 'Klik om een restaurant te plaatsen, ook in de lobby. Druk bij lunch en diner.',
   hotel: 'Klik om een hotelkamer te plaatsen. Gasten komen \'s avonds en betalen bij inchecken.',
   metro: 'Klik in een kelder om een metrostation te bouwen. Brengt veel bezoekers en is ook een ingang.',
+  security: 'Klik om een beveiligingspost te plaatsen, ook in de lobby of kelder. Minder brand, en nodig voor ★★★.',
   demolish: 'Klik op iets om het te slopen. Je krijgt geen geld terug.',
 } as const;
 
@@ -89,7 +93,7 @@ export const STAR_TITLES = ['', 'Nieuwbouw', 'Buurtgebouw', 'Stadsicoon', 'Wolke
 
 /** What each star rating unlocks, shown when you earn it. */
 export const STAR_UNLOCKS: Record<number, string> = {
-  2: 'Winkels en restaurants zijn vrijgespeeld!',
+  2: 'Winkels, restaurants en beveiliging zijn vrijgespeeld!',
   3: 'Hotelkamers en het metrostation zijn vrijgespeeld!',
   4: 'De expreslift is vrijgespeeld!',
   5: 'Je toren is wereldberoemd. Gefeliciteerd!',
@@ -142,8 +146,17 @@ function eventText(m: EventMessage): string {
       return '⚡ De stroom is terug.';
     case 'broke':
       return '💸 Je staat rood. Zorg voor meer huur of verkoop.';
+    case 'starNeeds':
+      return `★ Genoeg mensen voor de volgende ster! Je hebt nog nodig: ${STAR_NEEDS[m.need]}.`;
   }
 }
+
+/** What the next star needs besides people, as shown to the player. */
+export const STAR_NEEDS: Record<StarNeed, string> = {
+  security: 'een 🛡️ beveiligingspost',
+  vip: 'een tevreden ⭐ VIP-bezoek',
+  metro: 'een 🚇 metrostation',
+};
 
 export const EVENT_CHIPS = {
   vip: '⭐ VIP-bezoek',

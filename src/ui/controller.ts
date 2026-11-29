@@ -1,5 +1,5 @@
 import { audio } from '../audio/audio';
-import { BALANCE, EVENTS, type RoomKind } from '../config/balance';
+import { BALANCE, type RoomKind } from '../config/balance';
 import type { Simulation } from '../game/sim';
 import type { Plan } from '../game/world';
 import { CELL_W, FLOOR_H, type Preview, type Renderer } from '../render/renderer';
@@ -9,7 +9,7 @@ import { floorName, money, moodLabel, REASONS, ROOM_NAMES } from './strings';
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 3;
 const KEY_PAN_SPEED = 800; // screen pixels per second
-const ROOM_TOOLS: Tool[] = ['office', 'apartment', 'shop', 'restaurant', 'hotel', 'metro'];
+const ROOM_TOOLS: Tool[] = ['office', 'apartment', 'shop', 'restaurant', 'hotel', 'security', 'metro'];
 
 /** Turns mouse and keyboard input into camera moves and build actions. */
 export class Controller {
@@ -155,6 +155,7 @@ export class Controller {
       case 'shop':
       case 'restaurant':
       case 'hotel':
+      case 'security':
       case 'metro': {
         const kind: RoomKind = this.tool;
         const x0 = w.roomLeft(kind, c.x);
@@ -284,7 +285,7 @@ export class Controller {
     const burning = this.burningAt(c.floor, c.x);
     if (burning) {
       this.preview = { x0: burning.x, x1: burning.x + burning.width, floor0: burning.floor, floor1: burning.floor, ok: true };
-      this.hud.showTooltip(`🔥 Brand! Klik om de brandweer te bellen (${money(EVENTS.fire.extinguishCost)})`, sx, sy, true);
+      this.hud.showTooltip(`🔥 Brand! Klik om de brandweer te bellen (${money(this.sim.extinguishCost)})`, sx, sy, true);
       return;
     }
     const show = (preview: Preview | null, plan: Plan | null, info?: string) => {
@@ -372,6 +373,8 @@ export class Controller {
           const spec = BALANCE.rooms[room.kind];
           return `${name}\nOpen ${spec.open[0]}:00 tot ${spec.open[1]}:00 · ${mood}\n${room.visitors} van ${spec.capacity} klanten binnen\nVandaag verdiend: ${money(room.earnedToday)}\nKosten ${money(spec.upkeepPerDay)} per dag`;
         }
+        case 'security':
+          return `${name}\nBranden komen half zo vaak voor, slaan niet over en blussen kost de helft.\nKosten ${money(BALANCE.rooms.security.upkeepPerDay)} per dag`;
         case 'metro': {
           const spec = BALANCE.rooms.metro;
           return `${name}\nTreinen van ${Math.floor(spec.open[0])}:30 tot 24:00\nVandaag verdiend: ${money(room.earnedToday)}\nKosten ${money(spec.upkeepPerDay)} per dag`;

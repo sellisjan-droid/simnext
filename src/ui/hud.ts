@@ -1,7 +1,7 @@
 import { BALANCE } from '../config/balance';
 import { audio } from '../audio/audio';
 import type { GameMessage, Simulation } from '../game/sim';
-import { EVENT_CHIPS, STAR_TITLES, STAR_UNLOCKS, TOOL_HINTS, TOOL_ICONS, TOOL_NAMES, WEEKDAYS, clock, money } from './strings';
+import { EVENT_CHIPS, STAR_NEEDS, STAR_TITLES, STAR_UNLOCKS, TOOL_HINTS, TOOL_ICONS, TOOL_NAMES, WEEKDAYS, clock, money } from './strings';
 
 export type Tool = keyof typeof TOOL_NAMES;
 
@@ -20,6 +20,7 @@ const LAYOUT: (Tool | null)[] = [
   'shop',
   'restaurant',
   'hotel',
+  'security',
   'metro',
   null,
   'demolish',
@@ -38,6 +39,7 @@ export const TOOL_KEYS: Partial<Record<string, Tool>> = {
   '0': 'hotel',
   e: 'express',
   m: 'metro',
+  b: 'security',
   x: 'demolish',
   Delete: 'demolish',
 };
@@ -83,6 +85,7 @@ function toolCost(tool: Tool): string {
     case 'shop':
     case 'restaurant':
     case 'hotel':
+    case 'security':
     case 'metro':
       return money(BALANCE.rooms[tool].cost);
     default:
@@ -151,6 +154,7 @@ export class Hud {
     menu.addEventListener('click', (e) => {
       const action = (e.target as HTMLElement).closest('button')?.dataset.action;
       if (action === 'help') this.openHelp();
+      if (action === 'finance') this.openFinance();
       if (action === 'save') this.onSave();
       if (action === 'music') {
         e.stopPropagation();
@@ -166,6 +170,10 @@ export class Hud {
     });
     $('confirm-no').addEventListener('click', () => this.closeDialog($('confirm')));
     $('confirm-yes').addEventListener('click', () => this.onNewGame());
+
+    // Money overview, also opened by clicking the money in the top bar.
+    $('money-stat').addEventListener('click', () => this.openFinance());
+    $('finance-close').addEventListener('click', () => this.closeDialog($('finance')));
 
     // Help screen; shown the first time.
     $('help-close').addEventListener('click', () => this.closeDialog($('help')));
@@ -203,6 +211,38 @@ export class Hud {
     if (el.hidden) return;
     el.hidden = true;
     if (--this.dialogsOpen === 0) this.setSpeed(this.speedBeforeDialog);
+  }
+
+  openFinance(): void {
+    const sim = this.sim;
+    const days = sim.history.slice(-7).reverse();
+    const row = (cells: string[], cls = '') => `<tr class="${cls}">${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
+    const signed = (n: number) => `<span class="${n < 0 ? 'neg' : 'pos'}">${n > 0 ? '+' : ''}${money(n)}</span>`;
+    const rows = days.map((d) => row([`Dag ${d.day}`, money(d.rent), money(d.sales), money(-d.upkeep), signed(d.rent + d.sales - d.upkeep)]));
+    // What each kind of room brings in per day right now.
+    const byKind = new Map<string, { n: number; rent: number; upkeep: number }>();
+    for (const room of sim.world.rooms.values()) {
+      const spec = BALANCE.rooms[room.kind];
+      const e = byKind.get(room.kind) ?? { n: 0, rent: 0, upkeep: 0 };
+      e.n++;
+      if (room.rented && room.kind !== 'hotel') e.rent += sim.rentOf(room);
+      if ('upkeepPerDay' in spec) e.upkeep += spec.upkeepPerDay;
+      byKind.set(room.kind, e);
+    }
+    let lifts = 0;
+    for (const s of sim.world.shafts.values()) lifts += BALANCE.transport[s.kind].upkeepPerDay;
+    const kinds = [...byKind.entries()].map(([k, e]) =>
+      row([`${TOOL_ICONS[k as Tool]} ${TOOL_NAMES[k as Tool]} (${e.n})`, e.rent ? money(e.rent) : '', e.upkeep ? money(-e.upkeep) : '']),
+    );
+    if (lifts) kinds.push(row(['🛗 Liften', '', money(-lifts)]));
+    $('finance-body').innerHTML =
+      `<p>Vannacht verwacht: ${signed(sim.dailyBalance)} (huur min vaste kosten, zonder verkoop).</p>` +
+      `<h3>Laatste dagen</h3>` +
+      (rows.length
+        ? `<table><tr><th></th><th>Huur</th><th>Verkoop</th><th>Kosten</th><th>Netto</th></tr>${rows.join('')}</table>`
+        : '<p class="keys">Na de eerste nacht zie je hier je inkomsten per dag.</p>') +
+      `<h3>Per soort, per dag</h3><table><tr><th></th><th>Huur</th><th>Kosten</th></tr>${kinds.join('')}</table>`;
+    this.openDialog($('finance'));
   }
 
   openHelp(): void {
@@ -316,7 +356,11 @@ export class Hud {
     setText('star-title', STAR_TITLES[sim.stars]);
     const next = sim.nextStarAt;
     const prev = BALANCE.stars.find((s) => s.stars === sim.stars)?.population ?? 0;
-    setText('star-next', next ? `${pop} / ${next} mensen voor ${'★'.repeat(sim.stars + 1)}` : 'Hoogste waardering!');
+    const need = next && pop >= next ? sim.missingForNextStar : null;
+    setText(
+      'star-next',
+      need ? `Nog nodig: ${STAR_NEEDS[need]}` : next ? `${pop} / ${next} mensen voor ${'★'.repeat(sim.stars + 1)}` : 'Hoogste waardering!',
+    );
     ($('star-bar') as HTMLElement).style.width = next ? `${Math.max(0, Math.min(100, ((pop - prev) / (next - prev)) * 100))}%` : '100%';
     if (sim.stars !== this.shownStars) {
       if (sim.stars > this.shownStars) this.showStarBanner(sim.stars);

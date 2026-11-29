@@ -14,12 +14,12 @@ vertrekken je huurders.
 5. **💼 Kantoor** (6) en **🏠 Appartement** (7): een nieuwe huurder betaalt meteen een borg (twee dagen huur), daarna elke nacht huur. Hoe hoger, hoe meer huur. Een rood bordje betekent *te huur*. Naast je geld zie je wat er vannacht netto binnenkomt.
 6. Meer mensen leveren **sterren** op, en die spelen nieuwe dingen vrij:
 
-   | Sterren | Mensen | Vrijgespeeld |
-   | --- | --- | --- |
-   | ★★ | 80 | 🛍️ Winkel (8), 🍽️ Restaurant (9), ook in de lobby en kelder |
-   | ★★★ | 250 | 🛏️ Hotelkamer (0), 🚇 Metrostation (M) |
-   | ★★★★ | 600 | ⚡ Expreslift (E): sneller en groter |
-   | ★★★★★ | 1200 | Wereldtoren! |
+   | Sterren | Mensen | Ook nodig | Vrijgespeeld |
+   | --- | --- | --- | --- |
+   | ★★ | 80 | | 🛍️ Winkel (8), 🍽️ Restaurant (9), 🛡️ Beveiliging (B) |
+   | ★★★ | 250 | een 🛡️ beveiligingspost | 🛏️ Hotelkamer (0), 🚇 Metrostation (M) |
+   | ★★★★ | 600 | een tevreden ⭐ VIP-bezoek | ⚡ Expreslift (E): sneller en groter |
+   | ★★★★★ | 1200 | een 🚇 metrostation | Wereldtoren! |
 
 7. **Winkels en restaurants** trekken bezoekers van buiten en verdienen per klant. Kantoormensen gaan lunchen, bewoners gaan 's avonds uit eten.
 8. **Hotelgasten** checken 's avonds in (dan betalen ze) en vertrekken 's ochtends.
@@ -32,7 +32,9 @@ vertrekken je huurders.
     - **Zakenbeurs**: een dag lang veel meer bezoekers.
     - **Stroomstoring**: een uur lang staan alle liften stil.
     - **Brand**: **klik op het vuur** om de brandweer te bellen. Wacht je te lang, dan slaat het over en brandt de ruimte af.
-14. **🧨 Slopen** (X): klik op een ruimte, lift of trap. Je krijgt geen geld terug.
+14. **🛡️ Beveiliging** (B): branden komen half zo vaak voor, slaan niet over en blussen kost de helft. Kost € 2.000 per dag.
+15. **📊 Geldoverzicht**: klik op je geld in de topbalk. Je ziet de laatste dagen en wat elke soort ruimte oplevert of kost.
+16. **🧨 Slopen** (X): klik op een ruimte, lift of trap. Je krijgt geen geld terug.
 
 **Geluid**: het spel maakt zijn eigen muziek en geluidjes (zelf gegenereerd, geen opnames).
 Zet ze aan of uit via het menu (☰).
