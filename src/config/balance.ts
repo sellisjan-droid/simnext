@@ -119,6 +119,21 @@ export const BALANCE = {
       basementOnly: false,
       upkeepPerDay: 2_000,
     },
+    housekeeping: {
+      width: 6,
+      cost: 40_000,
+      stars: 3,
+      ground: true,
+      basement: true,
+      basementOnly: false,
+      upkeepPerDay: 1_000,
+      /** Hotel rooms one post cleans per hour during cleaning hours. */
+      roomsPerHour: 3,
+      /** Hours when the cleaners work [from, to). */
+      hours: [10, 17],
+      /** Chance per day that a dirty room still gets cleaned without a post (a guest complains, staff help out). */
+      withoutChance: 0.25,
+    },
     metro: {
       width: 24,
       cost: 350_000,
@@ -212,6 +227,17 @@ export const BALANCE = {
     /** At midnight, a tenant whose mood is below this moves out. */
     moveOutBelow: 25,
   },
+
+  /**
+   * Rent levels the player can pick per room: low, normal, high.
+   * `price` scales the rent, `findTenant` the chance a new tenant or guest comes,
+   * `moodPerDay` changes the tenants' mood every night.
+   */
+  rentLevels: [
+    { price: 0.7, findTenant: 1.8, moodPerDay: 4 },
+    { price: 1, findTenant: 1, moodPerDay: 0 },
+    { price: 1.4, findTenant: 0.4, moodPerDay: -6 },
+  ],
 
   /** A new tenant pays this many days of rent up front as a deposit. */
   depositDays: 2,

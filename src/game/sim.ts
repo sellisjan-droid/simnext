@@ -316,10 +316,24 @@ export class Simulation {
     return total;
   }
 
+  /** What one night in this hotel room costs at its rent level. */
+  hotelPriceOf(room: Room): number {
+    return Math.round((BALANCE.rooms.hotel.incomePerNight * BALANCE.rentLevels[room.rentLevel ?? 1].price) / 10) * 10;
+  }
+
+  /** Cycle a room's price: low, normal, high. Returns false for rooms without rent. */
+  cycleRentLevel(room: Room): boolean {
+    if (room.kind !== 'office' && room.kind !== 'apartment' && room.kind !== 'hotel') return false;
+    room.rentLevel = (room.rentLevel + 1) % BALANCE.rentLevels.length;
+    this.world.version++;
+    return true;
+  }
+
   rentOf(room: Room): number {
     const spec = BALANCE.rooms[room.kind];
     if (!('rentPerDay' in spec)) return 0;
-    return Math.round((spec.rentPerDay * (1 + BALANCE.rentBonusPerFloor * Math.max(0, room.floor - 1))) / 10) * 10;
+    const level = BALANCE.rentLevels[room.rentLevel ?? 1];
+    return Math.round((spec.rentPerDay * level.price * (1 + BALANCE.rentBonusPerFloor * Math.max(0, room.floor - 1))) / 10) * 10;
   }
 
   private say(text: string, kind: GameMessage['kind'] = 'info'): void {
@@ -360,15 +374,32 @@ export class Simulation {
     const hour = Math.floor(this.hourOfDay);
     for (const room of this.world.rooms.values()) {
       if (room.rented) continue;
+      const pull = BALANCE.rentLevels[room.rentLevel].findTenant;
       if (room.kind === 'office' || room.kind === 'apartment') {
-        if (this.rng() < BALANCE.rentChancePerHour && this.reachableFromStreet(room)) this.moveIn(room);
-      } else if (room.kind === 'hotel' && hour === 16) {
-        const chance = BALANCE.rooms.hotel.bookingChance * (room.mood / 100) * Math.min(1, BALANCE.visitorBoost[this.stars]);
+        if (this.rng() < BALANCE.rentChancePerHour * pull && this.reachableFromStreet(room)) this.moveIn(room);
+      } else if (room.kind === 'hotel' && hour === 16 && !room.dirty) {
+        const chance = Math.min(1, BALANCE.rooms.hotel.bookingChance * pull) * (room.mood / 100) * Math.min(1, BALANCE.visitorBoost[this.stars]);
         if (this.rng() < chance && this.reachableFromStreet(room)) this.bookHotel(room);
       }
     }
+    this.cleanHotelRooms(hour);
     if (hour === 6) this.rollEvents();
     this.checkStars();
+  }
+
+  /** Cleaners make dirty hotel rooms ready for the next guest. */
+  private cleanHotelRooms(hour: number): void {
+    const spec = BALANCE.rooms.housekeeping;
+    const dirty = [...this.world.rooms.values()].filter((r) => r.kind === 'hotel' && r.dirty && r.fire === 0);
+    if (!dirty.length) return;
+    const posts = [...this.world.rooms.values()].filter((r) => r.kind === 'housekeeping' && r.fire === 0).length;
+    if (posts && hour >= spec.hours[0] && hour < spec.hours[1]) {
+      for (const r of dirty.slice(0, posts * spec.roomsPerHour)) r.dirty = false;
+      this.world.version++;
+    } else if (!posts && hour === 15) {
+      for (const r of dirty) if (this.rng() < spec.withoutChance) r.dirty = false;
+      this.world.version++;
+    }
   }
 
   private warnedNeed: StarNeed | null = null;
@@ -411,6 +442,7 @@ export class Simulation {
 
     if (this.world.money < 0) this.tell({ type: 'broke' }, 'bad', 'bad');
     for (const room of [...this.world.rooms.values()]) {
+      if ((room.kind === 'office' || room.kind === 'apartment') && room.rented) room.mood = Math.max(0, Math.min(100, room.mood + BALANCE.rentLevels[room.rentLevel].moodPerDay));
       if ((room.kind === 'office' || room.kind === 'apartment') && room.rented && room.mood < BALANCE.mood.moveOutBelow) this.moveOut(room);
     }
     const dayStart = Math.floor(this.minutes / DAY) * DAY;
@@ -715,7 +747,10 @@ export class Simulation {
     const home = this.world.rooms.get(p.homeId);
     if (home && p.transient) {
       home.peopleIds = home.peopleIds.filter((x) => x !== id);
-      if (home.kind === 'hotel' && home.peopleIds.length === 0) home.rented = false;
+      if (home.kind === 'hotel' && home.peopleIds.length === 0) {
+        home.rented = false;
+        home.dirty = true;
+      }
     }
     for (const s of this.world.shafts.values()) {
       s.waiting = s.waiting.filter((w) => w !== id);
@@ -814,7 +849,7 @@ export class Simulation {
         this.startTrip(p, home, home.id);
         if (home.kind === 'hotel' && p.state !== 'away') {
           // Guests pay when they check in; one payment per room.
-          if (home.peopleIds[0] === p.id) this.earn(BALANCE.rooms.hotel.incomePerNight, home);
+          if (home.peopleIds[0] === p.id) this.earn(this.hotelPriceOf(home), home);
         }
         return;
       }

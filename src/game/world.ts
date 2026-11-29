@@ -29,6 +29,10 @@ export interface Room {
   earnedToday: number;
   /** Minutes this room has been on fire, 0 when not burning. */
   fire: number;
+  /** Price the player asks: 0 low, 1 normal, 2 high (offices, apartments, hotel rooms). */
+  rentLevel: number;
+  /** Hotel rooms: needs cleaning before the next guest. */
+  dirty: boolean;
 }
 
 export interface Car {
@@ -182,6 +186,8 @@ export class World {
     });
     for (const r of d.rooms) {
       r.fire ??= 0;
+      r.rentLevel ??= 1;
+      r.dirty ??= false;
       w.rooms.set(r.id, r);
       for (let x = r.x; x < r.x + r.width; x++) w.cells[r.floor][x].occupant = r.id;
     }
@@ -335,6 +341,8 @@ export class World {
       visitors: 0,
       earnedToday: 0,
       fire: 0,
+      rentLevel: 1,
+      dirty: false,
     };
     for (let x = x0; x < x0 + width; x++) this.cells[floor][x].occupant = room.id;
     this.rooms.set(room.id, room);

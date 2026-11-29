@@ -146,7 +146,7 @@ export class Actors {
       const venue = room.kind === 'shop' || room.kind === 'restaurant';
       const open = venue && isOpen(room, hour);
       const metroOpen = room.kind === 'metro' && hour >= BALANCE.rooms.metro.open[0] && hour < BALANCE.rooms.metro.open[1];
-      const lit = room.fire > 0 || room.kind === 'security' || (room.kind === 'metro' ? metroOpen : venue ? open : people.length > 0 && !(sleeping && room.kind !== 'office'));
+      const lit = room.fire > 0 || room.kind === 'security' || room.kind === 'housekeeping' || (room.kind === 'metro' ? metroOpen : venue ? open : people.length > 0 && !(sleeping && room.kind !== 'office'));
       if (room.kind === 'metro') this.drawTrain(g, room, metroOpen);
       if (dark > 0.02) {
         if (lit) {
@@ -157,7 +157,7 @@ export class Actors {
         }
       }
       if (sim.blackout && room.fire === 0) g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0x050816, alpha: 0.3 });
-      if (!lit && !venue && room.kind !== 'hotel' && room.kind !== 'metro' && room.kind !== 'security' && !room.rented) {
+      if (!lit && !venue && room.kind !== 'hotel' && room.kind !== 'metro' && room.kind !== 'security' && room.kind !== 'housekeeping' && !room.rented) {
         g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0x1a1f2b, alpha: 0.28 });
       }
 
@@ -171,14 +171,22 @@ export class Actors {
         g.circle(px + pw - 7, y + 9, 2.6).fill(0x1b1f27).circle(px + pw - 7, y + 9, 2).fill(color);
       }
 
+      // Price tag: one green coin for a low price, three gold coins for a high one.
+      if (room.rentLevel !== 1 && (room.kind === 'office' || room.kind === 'apartment' || room.kind === 'hotel')) {
+        const coins = room.rentLevel === 0 ? 1 : 3;
+        const color = room.rentLevel === 0 ? 0x4cd964 : 0xf6c453;
+        for (let i = 0; i < coins; i++) g.circle(px + 8 + i * 5, y + 9, 2.4).fill(0x1b1f27).circle(px + 8 + i * 5, y + 9, 1.8).fill(color);
+      }
+
       // Signs.
       let sign: string | null = null;
       if ((room.kind === 'office' || room.kind === 'apartment') && !room.rented) sign = 'TE HUUR';
+      else if (room.kind === 'hotel' && room.dirty) sign = 'SCHOONMAKEN';
       else if (venue && !open) sign = 'GESLOTEN';
       else if (venue && room.visitors >= BALANCE.rooms[room.kind as 'shop' | 'restaurant'].capacity) sign = 'VOL';
       if (sign) {
         const sw = sign.length * 5 + 8;
-        g.roundRect(px + pw / 2 - sw / 2, y + 12, sw, 11, 2).fill(sign === 'TE HUUR' ? 0xd23c3c : sign === 'VOL' ? 0xe08a1e : 0x4a505a);
+        g.roundRect(px + pw / 2 - sw / 2, y + 12, sw, 11, 2).fill(sign === 'TE HUUR' ? 0xd23c3c : sign === 'SCHOONMAKEN' ? 0x2e86c1 : sign === 'VOL' ? 0xe08a1e : 0x4a505a);
       }
       this.signFor(room, sign);
     }

@@ -348,3 +348,42 @@ describe('Star requirements and security', () => {
     expect(loaded.vipWins).toBe(2);
   });
 });
+
+describe('Prices and cleaning', () => {
+  it('changes rent with the price level and makes high rent unpopular', () => {
+    const { w, office } = smallTower();
+    const sim = new Simulation(w, texts, seeded(5));
+    const normal = sim.rentOf(office);
+    sim.cycleRentLevel(office); // high
+    expect(office.rentLevel).toBe(2);
+    expect(sim.rentOf(office)).toBeGreaterThan(normal);
+    sim.cycleRentLevel(office); // low
+    expect(sim.rentOf(office)).toBeLessThan(normal);
+    sim.cycleRentLevel(office); // back to normal
+    expect(sim.rentOf(office)).toBe(normal);
+    // A tenant paying high rent ends up less happy than one paying normal rent.
+    const moodAfterDay = (level: number) => {
+      const t = smallTower();
+      const s = new Simulation(t.w, texts, seeded(5));
+      t.office.rentLevel = level;
+      s.moveIn(t.office);
+      run(s, 24 * 60);
+      return t.office.mood;
+    };
+    expect(moodAfterDay(2)).toBeLessThan(moodAfterDay(1));
+  });
+
+  it('needs hotel rooms cleaned before the next guest', () => {
+    const { w } = smallTower(100_000_000);
+    const hotel = w.buildRoom('hotel', 2, 22)!;
+    const sim = new Simulation(w, texts, () => 0.99);
+    sim.stars = 3;
+    hotel.dirty = true;
+    run(sim, 24 * 60);
+    expect(hotel.dirty).toBe(true); // no cleaners, unlucky roll
+    expect(hotel.rented).toBe(false);
+    w.buildRoom('housekeeping', 0, 0);
+    run(sim, 24 * 60);
+    expect(hotel.dirty).toBe(false);
+  });
+});

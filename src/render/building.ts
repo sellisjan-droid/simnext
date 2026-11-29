@@ -228,6 +228,9 @@ function drawRoom(g: Graphics, room: Room): void {
     case 'security':
       drawSecurity(g, px, y, pw, surf);
       break;
+    case 'housekeeping':
+      drawHousekeeping(g, px, y, pw, surf);
+      break;
   }
   g.rect(px, y + FLOOR_H - SLAB, pw, SLAB).fill(C.slab);
   // Thin dividing walls.
@@ -257,6 +260,7 @@ export function roomSpots(room: Room): number[] {
     case 'metro':
       return Array.from({ length: 10 }, (_, i) => 30 + i * 32);
     case 'security':
+    case 'housekeeping':
       return [];
   }
 }
@@ -440,6 +444,31 @@ function drawSecurity(g: Graphics, px: number, y: number, pw: number, surf: numb
   g.roundRect(px + pw - 40, y + 8, 28, 10, 2).fill(0xf6c453);
   g.circle(px + pw - 34, y + 13, 3).fill(0x1d4e89);
   g.rect(px + pw - 29, y + 12, 14, 2).fill(0x1d4e89);
+}
+
+function drawHousekeeping(g: Graphics, px: number, y: number, pw: number, surf: number): void {
+  // Laundry room: washing machines, a shelf of towels and a cleaning cart.
+  g.rect(px, y, pw, FLOOR_H).fill(0xd8eef0);
+  g.rect(px, y, pw, 4).fill(0xb3d3d6);
+  for (let ty = surf - 14; ty < surf; ty += 4) g.rect(px, ty, pw, 0.6).fill(0xb9d5d8);
+  g.rect(px, surf - 2, pw, 2).fill(0x4f7f86);
+  for (let i = 0; i < 2; i++) {
+    const mx = px + 6 + i * 20;
+    g.rect(mx, surf - 20, 18, 20).fill(0xf7f9fa).stroke({ width: 0.8, color: 0x9aa8b0 });
+    g.circle(mx + 9, surf - 9, 5.5).fill(0x7a8b95).circle(mx + 9, surf - 9, 4).fill(0x9fd3f0);
+    g.rect(mx + 2, surf - 18, 6, 2).fill(0x9aa8b0);
+  }
+  // Shelf with folded towels.
+  g.rect(px + 48, y + 10, 40, 2).fill(0x8a6a48);
+  g.rect(px + 48, y + 22, 40, 2).fill(0x8a6a48);
+  const towels = [0xffffff, 0xf4d35e, 0x9fd3f0, 0xffffff, 0xf7a8b8, 0xffffff];
+  towels.forEach((c, i) => g.rect(px + 50 + (i % 3) * 13, y + (i < 3 ? 5 : 17), 11, 5).fill(c));
+  // Cleaning cart with a mop.
+  g.rect(px + 56, surf - 14, 22, 10).fill(0x2e86c1);
+  g.rect(px + 58, surf - 18, 18, 4).fill(0xffffff);
+  g.circle(px + 60, surf - 2, 2).fill(0x333333).circle(px + 74, surf - 2, 2).fill(0x333333);
+  g.rect(px + 82, surf - 30, 1.5, 28).fill(0x8a6a48);
+  g.rect(px + 79, surf - 4, 8, 3).fill(0xdcdcdc);
 }
 
 function drawMetro(g: Graphics, px: number, y: number, pw: number, surf: number): void {
