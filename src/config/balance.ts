@@ -110,6 +110,15 @@ export const BALANCE = {
       /** Chance per evening that a free, reachable room gets a booking (at full mood). */
       bookingChance: 0.8,
     },
+    security: {
+      width: 8,
+      cost: 60_000,
+      stars: 2,
+      ground: true,
+      basement: true,
+      basementOnly: false,
+      upkeepPerDay: 2_000,
+    },
     metro: {
       width: 24,
       cost: 350_000,
@@ -215,10 +224,10 @@ export const BALANCE = {
    * More stars unlock rooms and bring more visitors.
    */
   stars: [
-    { stars: 2, population: 80 },
-    { stars: 3, population: 250 },
-    { stars: 4, population: 600 },
-    { stars: 5, population: 1200 },
+    { stars: 2, population: 80, needs: null },
+    { stars: 3, population: 250, needs: 'security' },
+    { stars: 4, population: 600, needs: 'vip' },
+    { stars: 5, population: 1200, needs: 'metro' },
   ],
   /** Visitor multiplier per star rating (index = stars). */
   visitorBoost: [0, 1, 1, 1.5, 2, 2.6],
@@ -234,6 +243,8 @@ export const EVENTS = {
   firstDay: 2,
   vip: {
     chance: 0.2,
+    /** Chance instead, while a good VIP visit is all that stands between you and the next star. */
+    neededChance: 0.45,
     stars: 2,
     /** The VIP is happy when the whole trip takes at most this many minutes. */
     goodTripMinutes: 15,
@@ -252,6 +263,9 @@ export const EVENTS = {
     /** Every this many minutes the fire may jump to a neighbouring room. */
     spreadEvery: 30,
     spreadChance: 0.35,
+    /** With a security post: fires start this much less often, never spread and cost less to put out. */
+    securityChanceFactor: 0.5,
+    securityCostFactor: 0.5,
   },
   convention: {
     chance: 0.2,

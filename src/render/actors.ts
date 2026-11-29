@@ -146,7 +146,7 @@ export class Actors {
       const venue = room.kind === 'shop' || room.kind === 'restaurant';
       const open = venue && isOpen(room, hour);
       const metroOpen = room.kind === 'metro' && hour >= BALANCE.rooms.metro.open[0] && hour < BALANCE.rooms.metro.open[1];
-      const lit = room.fire > 0 || (room.kind === 'metro' ? metroOpen : venue ? open : people.length > 0 && !(sleeping && room.kind !== 'office'));
+      const lit = room.fire > 0 || room.kind === 'security' || (room.kind === 'metro' ? metroOpen : venue ? open : people.length > 0 && !(sleeping && room.kind !== 'office'));
       if (room.kind === 'metro') this.drawTrain(g, room, metroOpen);
       if (dark > 0.02) {
         if (lit) {
@@ -157,7 +157,7 @@ export class Actors {
         }
       }
       if (sim.blackout && room.fire === 0) g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0x050816, alpha: 0.3 });
-      if (!lit && !venue && room.kind !== 'hotel' && room.kind !== 'metro' && !room.rented) {
+      if (!lit && !venue && room.kind !== 'hotel' && room.kind !== 'metro' && room.kind !== 'security' && !room.rented) {
         g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0x1a1f2b, alpha: 0.28 });
       }
 

@@ -225,6 +225,9 @@ function drawRoom(g: Graphics, room: Room): void {
     case 'metro':
       drawMetro(g, px, y, pw, surf);
       break;
+    case 'security':
+      drawSecurity(g, px, y, pw, surf);
+      break;
   }
   g.rect(px, y + FLOOR_H - SLAB, pw, SLAB).fill(C.slab);
   // Thin dividing walls.
@@ -253,6 +256,8 @@ export function roomSpots(room: Room): number[] {
       return [60, 76];
     case 'metro':
       return Array.from({ length: 10 }, (_, i) => 30 + i * 32);
+    case 'security':
+      return [];
   }
 }
 
@@ -402,6 +407,39 @@ function drawHotel(g: Graphics, px: number, y: number, pw: number, surf: number,
   g.rect(px + 88, surf - 15, 12, 5).fill(0xffffff);
   g.rect(px + pw - 10, surf - 10, 9, 10).fill(C.wood);
   g.rect(px + pw - 8, surf - 16, 5, 6).fill(0xf6e3a1);
+}
+
+function drawSecurity(g: Graphics, px: number, y: number, pw: number, surf: number): void {
+  // Dark control room: a wall of camera screens, a desk with a guard, and lockers.
+  g.rect(px, y, pw, FLOOR_H).fill(0x2c3a4f);
+  g.rect(px, y, pw, 4).fill(0x1f2a3a);
+  g.rect(px, surf - 2, pw, 2).fill(0x111822);
+  const screens = [0x5fb4d9, 0x7fd18a, 0x5fb4d9, 0x9fc6e8, 0x5fb4d9, 0x7fd18a];
+  for (let i = 0; i < 6; i++) {
+    const sx = px + 10 + (i % 3) * 20;
+    const sy = y + 8 + Math.floor(i / 3) * 12;
+    g.rect(sx, sy, 17, 10).fill(0x0d1420);
+    g.rect(sx + 1.5, sy + 1.5, 14, 7).fill({ color: screens[i], alpha: 0.85 });
+    g.rect(sx + 3, sy + 5, 5, 2).fill({ color: 0x0d1420, alpha: 0.5 });
+  }
+  // Desk with a guard in a blue uniform and cap.
+  g.rect(px + 8, surf - 12, 64, 4).fill(0x8a929c);
+  g.rect(px + 12, surf - 8, 3, 8).fill(0x5d6570);
+  g.rect(px + 65, surf - 8, 3, 8).fill(0x5d6570);
+  const gx = px + 40;
+  g.rect(gx - 4, surf - 22, 8, 10).fill(0x1d4e89);
+  g.circle(gx, surf - 26, 3.5).fill(0xe0b48c);
+  g.rect(gx - 4, surf - 30.5, 8, 2.5).fill(0x14365f);
+  // Lockers and a badge sign.
+  for (let i = 0; i < 3; i++) {
+    const lx = px + pw - 44 + i * 12;
+    g.rect(lx, surf - 30, 11, 30).fill(0x6f7c8c).stroke({ width: 0.6, color: 0x4a5563 });
+    g.rect(lx + 2, surf - 26, 7, 1).fill(0x4a5563);
+    g.rect(lx + 2, surf - 23, 7, 1).fill(0x4a5563);
+  }
+  g.roundRect(px + pw - 40, y + 8, 28, 10, 2).fill(0xf6c453);
+  g.circle(px + pw - 34, y + 13, 3).fill(0x1d4e89);
+  g.rect(px + pw - 29, y + 12, 14, 2).fill(0x1d4e89);
 }
 
 function drawMetro(g: Graphics, px: number, y: number, pw: number, surf: number): void {

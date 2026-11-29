@@ -300,3 +300,51 @@ describe('Events', () => {
   });
 });
 
+
+describe('Star requirements and security', () => {
+  it('holds back a star until its requirement is met', () => {
+    const { w } = smallTower(100_000_000);
+    const sim = new Simulation(w, texts, seeded(2));
+    sim.stars = 2;
+    // Pretend the tower is full of people.
+    Object.defineProperty(sim, 'population', { get: () => 10_000 });
+    run(sim, 61);
+    expect(sim.stars).toBe(2);
+    expect(sim.missingForNextStar).toBe('security');
+    expect(sim.messages.some((m) => m.text === 'starNeeds')).toBe(true);
+    expect(w.buildRoom('security', 0, 0)).not.toBeNull();
+    run(sim, 61);
+    expect(sim.stars).toBe(3);
+    expect(sim.missingForNextStar).toBe('vip');
+    sim.vipWins = 1;
+    run(sim, 61);
+    expect(sim.stars).toBe(4);
+    expect(sim.missingForNextStar).toBe('metro');
+  });
+
+  it('stops fire from spreading and makes the brigade cheaper', () => {
+    const w = new World(60, 10, 100_000_000);
+    w.buildStrip('lobby', 0, 0, 59);
+    w.buildStrip('floor', 1, 0, 59);
+    const a = w.buildRoom('office', 1, 0)!;
+    const b = w.buildRoom('office', 1, 9)!;
+    w.buildRoom('security', 0, 40);
+    const sim = new Simulation(w, texts, () => 0); // every spread roll would succeed
+    expect(sim.extinguishCost).toBe(5_000);
+    sim.startFire(a);
+    run(sim, 100);
+    expect(b.fire).toBe(0);
+  });
+
+  it('keeps day reports and VIP wins in the save', () => {
+    const { w, office } = smallTower();
+    const sim = new Simulation(w, texts, seeded(4));
+    sim.moveIn(office);
+    run(sim, 2 * 24 * 60);
+    expect(sim.history.length).toBe(2);
+    sim.vipWins = 2;
+    const loaded = new Simulation(World.fromData(w.toData()), texts, seeded(4), JSON.parse(JSON.stringify(sim.toData())));
+    expect(loaded.history).toEqual(sim.history);
+    expect(loaded.vipWins).toBe(2);
+  });
+});

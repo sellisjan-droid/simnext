@@ -65,6 +65,9 @@ export interface GameMessage {
   kind: 'info' | 'good' | 'bad' | 'star';
 }
 
+/** What the next star needs besides people: a security post, a happy VIP, or a metro station. */
+export type StarNeed = 'security' | 'vip' | 'metro';
+
 export interface DayReport {
   day: number;
   rent: number;
@@ -93,7 +96,8 @@ export type EventMessage =
   | { type: 'conventionEnd' }
   | { type: 'blackoutStart' }
   | { type: 'blackoutEnd' }
-  | { type: 'broke' };
+  | { type: 'broke' }
+  | { type: 'starNeeds'; need: StarNeed };
 
 /** Sounds the simulation asks for; the audio layer plays and empties the list. */
 export type SoundCue = 'cash' | 'ding' | 'star' | 'alarm' | 'event' | 'bad' | 'good' | 'train' | 'moveIn';
@@ -120,6 +124,8 @@ export interface SimData {
   salesToday: number;
   people: Person[];
   events?: EventState;
+  vipWins?: number;
+  history?: DayReport[];
 }
 
 interface EventState {
@@ -164,6 +170,10 @@ export class Simulation {
   /** Speed multiplier, 0 means paused. */
   speed = 1;
   stars = 1;
+  /** Number of VIP visits that went well. */
+  vipWins = 0;
+  /** Reports of the last days, newest last. */
+  readonly history: DayReport[] = [];
   private nextPersonId = 1;
   private lastHour: number;
   private visitorDebt = 0;
@@ -185,6 +195,8 @@ export class Simulation {
       this.salesToday = data.salesToday;
       for (const p of data.people) this.people.set(p.id, p);
       if (data.events) this.ev = { ...this.ev, ...data.events };
+      this.vipWins = data.vipWins ?? 0;
+      if (data.history) this.history.push(...data.history);
     }
     this.lastHour = Math.floor(this.minutes / 60);
   }
@@ -198,6 +210,8 @@ export class Simulation {
       salesToday: this.salesToday,
       people: [...this.people.values()],
       events: { ...this.ev },
+      vipWins: this.vipWins,
+      history: [...this.history],
     };
   }
 
@@ -225,6 +239,22 @@ export class Simulation {
   get nextStarAt(): number | null {
     const next = BALANCE.stars.find((s) => s.stars === this.stars + 1);
     return next ? next.population : null;
+  }
+
+  /** What the next star still needs besides people, or null if nothing (or no next star). */
+  get missingForNextStar(): StarNeed | null {
+    const next = BALANCE.stars.find((s) => s.stars === this.stars + 1);
+    if (!next || !next.needs) return null;
+    const has = (kind: RoomKind) => [...this.world.rooms.values()].some((r) => r.kind === kind);
+    if (next.needs === 'security' && has('security')) return null;
+    if (next.needs === 'metro' && has('metro')) return null;
+    if (next.needs === 'vip' && this.vipWins > 0) return null;
+    return next.needs;
+  }
+
+  get hasSecurity(): boolean {
+    for (const r of this.world.rooms.values()) if (r.kind === 'security' && r.fire === 0) return true;
+    return false;
   }
 
   isUnlocked(stars: number): boolean {
@@ -341,9 +371,20 @@ export class Simulation {
     this.checkStars();
   }
 
+  private warnedNeed: StarNeed | null = null;
+
   private checkStars(): void {
     const next = this.nextStarAt;
-    if (next !== null && this.population >= next) {
+    if (next === null || this.population < next) return;
+    const need = this.missingForNextStar;
+    if (need) {
+      if (this.warnedNeed !== need) {
+        this.warnedNeed = need;
+        this.tell({ type: 'starNeeds', need }, 'info', 'event');
+      }
+      return;
+    }
+    {
       this.stars++;
       this.say(this.texts.newStar(this.stars), 'star');
       this.cue('star');
@@ -363,6 +404,8 @@ export class Simulation {
     this.world.money += rent - upkeep;
     rent += this.depositsToday;
     this.depositsToday = 0;
+    this.history.push({ day: this.day - 1, rent, upkeep, sales: this.salesToday });
+    if (this.history.length > 14) this.history.shift();
     this.say(this.texts.dayReport({ day: this.day - 1, rent, upkeep, sales: this.salesToday }), rent + this.salesToday >= upkeep ? 'info' : 'bad');
     this.salesToday = 0;
 
@@ -388,14 +431,14 @@ export class Simulation {
     if (roll(EVENTS.convention.chance) && this.stars >= EVENTS.convention.stars && venues.length) {
       this.ev.conventionUntil = dayStart + EVENTS.convention.hours[1] * 60;
       this.tell({ type: 'conventionStart' }, 'good', 'event');
-    } else if (roll(EVENTS.vip.chance) && this.stars >= EVENTS.vip.stars && venues.length && !this.ev.vipId) {
+    } else if (roll(this.missingForNextStar === 'vip' ? EVENTS.vip.neededChance : EVENTS.vip.chance) && this.stars >= EVENTS.vip.stars && venues.length && !this.ev.vipId) {
       const hour = Math.floor(this.rand(11, 18));
       this.ev.vipAt = dayStart + hour * 60;
       this.tell({ type: 'vipComing', hour }, 'info', 'event');
     } else if (roll(EVENTS.blackout.chance) && this.stars >= EVENTS.blackout.stars && this.world.shafts.size) {
       this.ev.blackoutFrom = dayStart + this.rand(9, 17) * 60;
       this.ev.blackoutUntil = this.ev.blackoutFrom + EVENTS.blackout.minutes;
-    } else if (roll(EVENTS.fire.chance) && this.stars >= EVENTS.fire.stars && rooms.length >= EVENTS.fire.minRooms) {
+    } else if (roll(EVENTS.fire.chance * (this.hasSecurity ? EVENTS.fire.securityChanceFactor : 1)) && this.stars >= EVENTS.fire.stars && rooms.length >= EVENTS.fire.minRooms) {
       const candidates = rooms.filter((x) => x.kind !== 'metro');
       const target = candidates[Math.floor(this.rng() * candidates.length)];
       if (target) this.startFire(target);
@@ -443,7 +486,8 @@ export class Simulation {
       room.fire += dt;
       room.mood = Math.max(0, room.mood - dt * 0.1);
       const every = EVENTS.fire.spreadEvery;
-      if (Math.floor(before / every) !== Math.floor(room.fire / every) && this.rng() < EVENTS.fire.spreadChance) {
+      const tick = Math.floor(before / every) !== Math.floor(room.fire / every);
+      if (tick && !this.hasSecurity && this.rng() < EVENTS.fire.spreadChance) {
         const next = this.neighbours(room).filter((n) => n.fire === 0);
         if (next.length) this.startFire(next[Math.floor(this.rng() * next.length)], false);
       }
@@ -479,10 +523,14 @@ export class Simulation {
     }
   }
 
+  get extinguishCost(): number {
+    return EVENTS.fire.extinguishCost * (this.hasSecurity ? EVENTS.fire.securityCostFactor : 1);
+  }
+
   /** Call the fire brigade for a burning room. Returns false if it isn't burning or there's no money. */
   extinguish(room: Room): boolean {
     if (room.fire <= 0) return false;
-    const cost = EVENTS.fire.extinguishCost;
+    const cost = this.extinguishCost;
     room.fire = 0;
     this.world.money -= cost;
     this.tell({ type: 'fireOut', kind: room.kind, floor: room.floor, cost }, 'good', 'good');
@@ -504,6 +552,7 @@ export class Simulation {
       const room = this.world.rooms.get(p.atRoom);
       if (room) this.moneyPops.push({ amount: reward, floor: room.floor, x: this.world.roomCenter(room) });
       for (const r of this.world.rooms.values()) r.mood = Math.min(100, r.mood + EVENTS.vip.moodEffect);
+      this.vipWins++;
       this.tell({ type: 'vipHappy', reward }, 'good', 'star');
     } else {
       for (const r of this.world.rooms.values()) r.mood = Math.max(0, r.mood - EVENTS.vip.moodEffect);
