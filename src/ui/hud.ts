@@ -1,7 +1,8 @@
-import { BALANCE } from '../config/balance';
+import { BALANCE, GOALS } from '../config/balance';
 import { audio } from '../audio/audio';
 import type { GameMessage, Simulation } from '../game/sim';
-import { EVENT_CHIPS, STAR_NEEDS, STAR_TITLES, STAR_UNLOCKS, TOOL_HINTS, TOOL_ICONS, TOOL_NAMES, WEEKDAYS, clock, money } from './strings';
+import { liftStats } from '../game/world';
+import { EVENT_CHIPS, GOAL_TEXTS, STAR_NEEDS, STAR_TITLES, STAR_UNLOCKS, TOOL_HINTS, TOOL_ICONS, TOOL_NAMES, WEEKDAYS, clock, money } from './strings';
 
 export type Tool = keyof typeof TOOL_NAMES;
 
@@ -22,6 +23,7 @@ const LAYOUT: (Tool | null)[] = [
   'hotel',
   'security',
   'housekeeping',
+  'parking',
   'metro',
   null,
   'demolish',
@@ -42,6 +44,7 @@ export const TOOL_KEYS: Partial<Record<string, Tool>> = {
   m: 'metro',
   b: 'security',
   c: 'housekeeping',
+  p: 'parking',
   x: 'demolish',
   Delete: 'demolish',
 };
@@ -89,6 +92,7 @@ function toolCost(tool: Tool): string {
     case 'hotel':
     case 'security':
     case 'housekeeping':
+    case 'parking':
     case 'metro':
       return money(BALANCE.rooms[tool].cost);
     default:
@@ -216,6 +220,24 @@ export class Hud {
     if (--this.dialogsOpen === 0) this.setSpeed(this.speedBeforeDialog);
   }
 
+  /** The goals panel on the left: what to do next, with progress and reward. */
+  private updateGoals(): void {
+    const sim = this.sim;
+    const goals = sim.activeGoals;
+    const html = goals.length
+      ? goals
+          .map((g) => {
+            const [now, target] = sim.goalProgress(g);
+            const pct = Math.round((now / target) * 100);
+            const count = target > 1 && g.type !== 'dailyNet' ? ` <span class="count">${now.toLocaleString('nl-NL')} / ${target.toLocaleString('nl-NL')}</span>` : '';
+            return `<div class="goal"><div class="goal-text">${GOAL_TEXTS[g.id] ?? g.id}${count}</div><div class="goal-reward">${money(g.reward)}</div><div class="bar"><div style="width:${pct}%"></div></div></div>`;
+          })
+          .join('')
+      : '<div class="goal">🏆 Alle doelen gehaald!</div>';
+    setText('goal-list', html, true);
+    setText('goal-count', `${sim.goalsDone.size} / ${GOALS.length}`);
+  }
+
   openFinance(): void {
     const sim = this.sim;
     const days = sim.history.slice(-7).reverse();
@@ -233,11 +255,13 @@ export class Hud {
       byKind.set(room.kind, e);
     }
     let lifts = 0;
-    for (const s of sim.world.shafts.values()) lifts += BALANCE.transport[s.kind].upkeepPerDay;
+    for (const s of sim.world.shafts.values()) lifts += liftStats(s).upkeepPerDay;
     const kinds = [...byKind.entries()].map(([k, e]) =>
       row([`${TOOL_ICONS[k as Tool]} ${TOOL_NAMES[k as Tool]} (${e.n})`, e.rent ? money(e.rent) : '', e.upkeep ? money(-e.upkeep) : '']),
     );
     if (lifts) kinds.push(row(['🛗 Liften', '', money(-lifts)]));
+    const park = sim.parking;
+    if (park.have || park.want) kinds.push(row([`🅿️ Parkeerplekken (${park.used} van ${park.have}, gewenst ${park.want})`, park.used ? money(park.used * BALANCE.rooms.parking.feePerSpace) : '', '']));
     $('finance-body').innerHTML =
       `<p>Vannacht verwacht: ${signed(sim.dailyBalance)} (huur min vaste kosten, zonder verkoop).</p>` +
       `<h3>Laatste dagen</h3>` +
@@ -359,6 +383,7 @@ export class Hud {
     setText('star-title', STAR_TITLES[sim.stars]);
     const next = sim.nextStarAt;
     const prev = BALANCE.stars.find((s) => s.stars === sim.stars)?.population ?? 0;
+    this.updateGoals();
     const need = next && pop >= next ? sim.missingForNextStar : null;
     setText(
       'star-next',

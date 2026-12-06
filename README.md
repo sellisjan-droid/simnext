@@ -16,7 +16,7 @@ vertrekken je huurders.
 
    | Sterren | Mensen | Ook nodig | Vrijgespeeld |
    | --- | --- | --- | --- |
-   | ★★ | 80 | | 🛍️ Winkel (8), 🍽️ Restaurant (9), 🛡️ Beveiliging (B) |
+   | ★★ | 80 | | 🛍️ Winkel (8), 🍽️ Restaurant (9), 🛡️ Beveiliging (B), 🅿️ Parkeergarage (P) |
    | ★★★ | 250 | een 🛡️ beveiligingspost | 🛏️ Hotelkamer (0), 🧹 Schoonmaak (C), 🚇 Metrostation (M) |
    | ★★★★ | 600 | een tevreden ⭐ VIP-bezoek | ⚡ Expreslift (E): sneller en groter |
    | ★★★★★ | 1200 | een 🚇 metrostation | Wereldtoren! |
@@ -35,8 +35,11 @@ vertrekken je huurders.
 14. **🛡️ Beveiliging** (B): branden komen half zo vaak voor, slaan niet over en blussen kost de helft. Kost € 2.000 per dag.
 15. **Prijs kiezen**: klik met 🔍 Bekijken op een kantoor, appartement of hotelkamer om de prijs te wisselen tussen laag, normaal en hoog. Laag (groen muntje) vult sneller en maakt huurders elke nacht blijer. Hoog (drie gouden muntjes) levert 40% meer op, maar huurders worden elke nacht ontevredener en nieuwe komen minder snel.
 16. **🧹 Schoonmaak** (C): na vertrek staat er *SCHOONMAKEN* op een hotelkamer. Pas als hij schoon is, kan er een nieuwe gast in. Zonder schoonmaakdienst gebeurt dat maar af en toe.
-17. **📊 Geldoverzicht**: klik op je geld in de topbalk. Je ziet de laatste dagen en wat elke soort ruimte oplevert of kost.
-18. **🧨 Slopen** (X): klik op een ruimte, lift of trap. Je krijgt geen geld terug.
+17. **🛗 Lift opwaarderen**: klik met 🔍 Bekijken op een lift. Elke stap maakt hem ongeveer anderhalf keer sneller en groter. Dat kan twee keer, en de lift kost daarna wel meer per dag. Gouden pijltjes op het liftdak tonen het niveau.
+18. **🅿️ Parkeergarage** (P, ★★, alleen in de kelder): elk verhuurd kantoor wil 3 plekken, elk appartement 1. Elke gebruikte plek levert € 120 per nacht op. Met plekken over vind je sneller huurders. Vanaf ★★★ worden huurders ontevreden als er te weinig plekken zijn.
+19. **🎯 Doelen** (linksboven): steeds drie doelen tegelijk, zoals "Bouw 5 verdiepingen hoog" of "Maak een VIP tevreden". Elk gehaald doel levert geld op. Er zijn er 17, de laatste is een ★★★★★ wereldtoren.
+20. **📊 Geldoverzicht**: klik op je geld in de topbalk. Je ziet de laatste dagen en wat elke soort ruimte oplevert of kost.
+21. **🧨 Slopen** (X): klik op een ruimte, lift of trap. Je krijgt geen geld terug.
 
 **Geluid**: het spel maakt zijn eigen muziek en geluidjes (zelf gegenereerd, geen opnames).
 Zet ze aan of uit via het menu (☰).

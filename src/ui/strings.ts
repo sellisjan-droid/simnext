@@ -20,6 +20,7 @@ export const ROOM_NAMES: Record<RoomKind, string> = {
   metro: 'Metrostation',
   security: 'Beveiliging',
   housekeeping: 'Schoonmaak',
+  parking: 'Parkeergarage',
 };
 
 export const TOOL_NAMES = {
@@ -37,6 +38,7 @@ export const TOOL_NAMES = {
   metro: 'Metro',
   security: 'Beveiliging',
   housekeeping: 'Schoonmaak',
+  parking: 'Parkeren',
   demolish: 'Slopen',
 } as const;
 
@@ -55,6 +57,7 @@ export const TOOL_ICONS: Record<keyof typeof TOOL_NAMES, string> = {
   metro: '🚇',
   security: '🛡️',
   housekeeping: '🧹',
+  parking: '🅿️',
   demolish: '🧨',
 };
 
@@ -73,6 +76,7 @@ export const TOOL_HINTS = {
   metro: 'Klik in een kelder om een metrostation te bouwen. Brengt veel bezoekers en is ook een ingang.',
   security: 'Klik om een beveiligingspost te plaatsen, ook in de lobby of kelder. Minder brand, en nodig voor ★★★.',
   housekeeping: 'Klik om een schoonmaakdienst te plaatsen. Maakt hotelkamers na vertrek weer klaar voor nieuwe gasten.',
+  parking: 'Klik in een kelder om een parkeergarage te bouwen. Huurders betalen voor hun plek en komen sneller.',
   demolish: 'Klik op iets om het te slopen. Je krijgt geen geld terug.',
 } as const;
 
@@ -97,7 +101,7 @@ export const STAR_TITLES = ['', 'Nieuwbouw', 'Buurtgebouw', 'Stadsicoon', 'Wolke
 
 /** What each star rating unlocks, shown when you earn it. */
 export const STAR_UNLOCKS: Record<number, string> = {
-  2: 'Winkels, restaurants en beveiliging zijn vrijgespeeld!',
+  2: 'Winkels, restaurants, beveiliging en parkeergarages zijn vrijgespeeld!',
   3: 'Hotelkamers, schoonmaak en het metrostation zijn vrijgespeeld!',
   4: 'De expreslift is vrijgespeeld!',
   5: 'Je toren is wereldberoemd. Gefeliciteerd!',
@@ -150,6 +154,10 @@ function eventText(m: EventMessage): string {
       return '⚡ De stroom is terug.';
     case 'broke':
       return '💸 Je staat rood. Zorg voor meer huur of verkoop.';
+    case 'goalDone':
+      return `🎯 Doel gehaald: ${GOAL_TEXTS[m.id] ?? m.id}! Beloning ${money(m.reward)}.`;
+    case 'allGoals':
+      return '🏆 Je hebt alle doelen gehaald. Wat een toren!';
     case 'starNeeds':
       return `★ Genoeg mensen voor de volgende ster! Je hebt nog nodig: ${STAR_NEEDS[m.need]}.`;
   }
@@ -168,6 +176,27 @@ export const EVENT_CHIPS = {
   convention: '🎪 Zakenbeurs',
   blackout: '⚡ Stroomstoring',
 } as const;
+
+/** Short description of each goal, by id (see GOALS in balance.ts). */
+export const GOAL_TEXTS: Record<string, string> = {
+  firstOffice: 'Verhuur een kantoor',
+  firstHome: 'Verhuur 2 appartementen',
+  height5: 'Bouw 5 verdiepingen hoog',
+  pop50: 'Haal 50 mensen in je toren',
+  shops: 'Open 2 winkels',
+  net20k: 'Verdien netto € 20.000 op één dag',
+  parking: 'Genoeg parkeerplekken voor al je huurders',
+  star3: 'Haal ★★★',
+  hotel: 'Bouw 6 hotelkamers',
+  height15: 'Bouw 15 verdiepingen hoog',
+  liftMax: 'Waardeer een lift helemaal op',
+  vip: 'Maak een VIP tevreden',
+  net100k: 'Verdien netto € 100.000 op één dag',
+  star4: 'Haal ★★★★',
+  height30: 'Bouw 30 verdiepingen hoog',
+  pop1000: 'Haal 1000 mensen in je toren',
+  star5: 'Word een ★★★★★ wereldtoren',
+};
 
 export const RENT_LEVELS = ['laag', 'normaal', 'hoog'];
 

@@ -291,7 +291,7 @@ button.primary {
 #tools {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
   align-items: stretch;
 }
 
@@ -307,8 +307,8 @@ button.primary {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-width: 78px;
-  padding: 5px 8px 4px;
+  min-width: 70px;
+  padding: 5px 6px 4px;
   line-height: 1.15;
 }
 
@@ -586,4 +586,72 @@ button.primary {
 
 #finance-body .neg {
   color: var(--bad);
+}
+
+/* ---- Goals ---- */
+
+#goals {
+  position: absolute;
+  top: 84px;
+  left: 12px;
+  width: 250px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  font-size: 12px;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+
+.goals-head {
+  font-weight: 800;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+
+#goal-count {
+  color: var(--muted);
+  font-weight: 600;
+  float: right;
+}
+
+#goals .goal {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 6px;
+  padding: 4px 0;
+}
+
+#goals .goal + .goal {
+  border-top: 1px solid var(--panel-border);
+}
+
+#goals .count {
+  color: var(--muted);
+}
+
+#goals .goal-reward {
+  color: var(--good);
+  font-weight: 700;
+}
+
+#goals .bar {
+  grid-column: 1 / 3;
+  height: 3px;
+  margin-top: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+#goals .bar div {
+  height: 100%;
+  background: linear-gradient(90deg, #3fae5f, #8be39f);
+}
+
+@media (max-width: 700px) {
+  #goals {
+    display: none;
+  }
 }

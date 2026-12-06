@@ -1,7 +1,7 @@
 import { audio } from '../audio/audio';
 import { BALANCE, type RoomKind } from '../config/balance';
 import type { Simulation } from '../game/sim';
-import type { Plan } from '../game/world';
+import { liftStats, liftUpgradeCost, type Plan } from '../game/world';
 import { CELL_W, FLOOR_H, type Preview, type Renderer } from '../render/renderer';
 import { TOOL_KEYS, toolStars, type Hud, type Tool } from './hud';
 import { floorName, money, moodLabel, REASONS, RENT_LEVELS, ROOM_NAMES } from './strings';
@@ -9,7 +9,7 @@ import { floorName, money, moodLabel, REASONS, RENT_LEVELS, ROOM_NAMES } from '.
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 3;
 const KEY_PAN_SPEED = 800; // screen pixels per second
-const ROOM_TOOLS: Tool[] = ['office', 'apartment', 'shop', 'restaurant', 'hotel', 'security', 'housekeeping', 'metro'];
+const ROOM_TOOLS: Tool[] = ['office', 'apartment', 'shop', 'restaurant', 'hotel', 'security', 'housekeeping', 'parking', 'metro'];
 
 /** Turns mouse and keyboard input into camera moves and build actions. */
 export class Controller {
@@ -157,6 +157,7 @@ export class Controller {
       case 'hotel':
       case 'security':
       case 'housekeeping':
+      case 'parking':
       case 'metro': {
         const kind: RoomKind = this.tool;
         const x0 = w.roomLeft(kind, c.x);
@@ -191,6 +192,17 @@ export class Controller {
     const room = id ? this.sim.world.rooms.get(id) : undefined;
     if (room && this.sim.cycleRentLevel(room)) {
       audio.play('click');
+      this.refreshHover();
+      return;
+    }
+    const shaft = id ? this.sim.world.shafts.get(id) : undefined;
+    if (shaft) {
+      const cost = this.sim.upgradeLift(shaft);
+      if (cost !== null) {
+        this.hud.toast(`Lift opgewaardeerd voor ${money(cost)}`);
+        audio.play('build');
+      }
+      else if (liftUpgradeCost(shaft) !== null) this.refuse({ ok: false, cost: 0, reason: 'notEnoughMoney' });
       this.refreshHover();
     }
   }
@@ -387,6 +399,12 @@ export class Controller {
           const spec = BALANCE.rooms[room.kind];
           return `${name}\nOpen ${spec.open[0]}:00 tot ${spec.open[1]}:00 · ${mood}\n${room.visitors} van ${spec.capacity} klanten binnen\nVandaag verdiend: ${money(room.earnedToday)}\nKosten ${money(spec.upkeepPerDay)} per dag`;
         }
+        case 'parking': {
+          const spec = BALANCE.rooms.parking;
+          const p = sim.parking;
+          const status = p.want > p.have ? `Te weinig plekken! Huurders willen er ${p.want}, je hebt er ${p.have}.` : `Huurders gebruiken ${p.used} van de ${p.have} plekken.`;
+          return `${name} · ${spec.spaces} plekken\n${status}\nLevert ${money(spec.feePerSpace)} per gebruikte plek per nacht\nKosten ${money(spec.upkeepPerDay)} per dag`;
+        }
         case 'housekeeping': {
           const spec = BALANCE.rooms.housekeeping;
           return `${name}\nMaakt tussen ${spec.hours[0]}:00 en ${spec.hours[1]}:00 hotelkamers schoon (${spec.roomsPerHour} per uur)\nKosten ${money(spec.upkeepPerDay)} per dag`;
@@ -404,7 +422,11 @@ export class Controller {
     const shaft = cell.occupant ? w.shafts.get(cell.occupant) : undefined;
     if (shaft) {
       const name = shaft.kind === 'express' ? 'Expreslift' : 'Lift';
-      return `${name} · ${floorName(shaft.bottom)} t/m ${floorName(shaft.top)}\n${shaft.waiting.length} wachtend · ${shaft.car.riders.length} van ${BALANCE.transport[shaft.kind].capacity} in de lift`;
+      const stats = liftStats(shaft);
+      const up = liftUpgradeCost(shaft);
+      const level = `Niveau ${shaft.level + 1} van ${BALANCE.liftLevels.length}`;
+      const next = up === null ? 'Volledig opgewaardeerd' : `Klik om op te waarderen: sneller en groter (${money(up)})`;
+      return `${name} · ${floorName(shaft.bottom)} t/m ${floorName(shaft.top)}\n${shaft.waiting.length} wachtend · ${shaft.car.riders.length} van ${stats.capacity} in de lift\n${level} · kosten ${money(stats.upkeepPerDay)} per dag\n${next}`;
     }
     const stairs = cell.occupant ? w.stairs.get(cell.occupant) : undefined;
     if (stairs) return `Trap · van ${floorName(stairs.floor)} naar ${floorName(stairs.floor + 1)}`;
