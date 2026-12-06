@@ -55,6 +55,28 @@ export interface Shaft {
   car: Car;
   /** People waiting for this elevator. */
   waiting: number[];
+  /** Upgrade level, index into BALANCE.liftLevels. */
+  level: number;
+}
+
+/** Speed, capacity, door time and upkeep of a shaft, including its upgrades. */
+export function liftStats(s: Shaft) {
+  const spec = BALANCE.transport[s.kind];
+  const lv = BALANCE.liftLevels[s.level ?? 0];
+  return {
+    speed: spec.speed * lv.speed,
+    capacity: Math.round(spec.capacity * lv.capacity),
+    doorMinutes: spec.doorMinutes,
+    upkeepPerDay: Math.round(spec.upkeepPerDay * lv.upkeep),
+  };
+}
+
+/** Price of the next upgrade for a shaft, or null at the top level. */
+export function liftUpgradeCost(s: Shaft): number | null {
+  const next = BALANCE.liftLevels[(s.level ?? 0) + 1];
+  if (!next) return null;
+  const spec = BALANCE.transport[s.kind];
+  return Math.round((spec.baseCost + spec.costPerFloor * (s.top - s.bottom + 1)) * next.cost / 1000) * 1000;
 }
 
 /** Stairs on `floor` lead up to `floor + 1`. People enter at the left foot and leave at the right top. */
@@ -192,6 +214,7 @@ export class World {
       for (let x = r.x; x < r.x + r.width; x++) w.cells[r.floor][x].occupant = r.id;
     }
     for (const s of d.shafts) {
+      s.level ??= 0;
       w.shafts.set(s.id, s);
       for (let f = s.bottom; f <= s.top; f++) for (let x = s.x; x < s.x + s.width; x++) w.cells[f][x].occupant = s.id;
     }
@@ -442,6 +465,7 @@ export class World {
         top: plan.top,
         car: { floor: plan.bottom, dir: 0, state: 'idle', timer: 0, riders: [] },
         waiting: [],
+        level: 0,
       };
       this.shafts.set(shaft.id, shaft);
     }

@@ -134,6 +134,26 @@ export const BALANCE = {
       /** Chance per day that a dirty room still gets cleaned without a post (a guest complains, staff help out). */
       withoutChance: 0.25,
     },
+    parking: {
+      width: 16,
+      cost: 80_000,
+      stars: 2,
+      ground: false,
+      basement: true,
+      basementOnly: true,
+      upkeepPerDay: 500,
+      /** Parking spaces in one garage. */
+      spaces: 16,
+      /** Earned every night for each space in use. */
+      feePerSpace: 120,
+      /** Spaces each rented office or apartment would like. */
+      wantOffice: 3,
+      wantApartment: 1,
+      /** With enough parking, vacant offices and apartments find tenants this much faster. */
+      tenantBoost: 1.5,
+      /** From 3 stars, tenants lose this much mood each night when parking is short. */
+      shortMoodPenalty: 3,
+    },
     metro: {
       width: 24,
       cost: 350_000,
@@ -184,6 +204,16 @@ export const BALANCE = {
       climbMinutes: 1.2,
     },
   },
+
+  /**
+   * Elevator upgrades, bought by clicking a lift with Bekijken. Level 0 is as built.
+   * Each level multiplies speed and capacity; upkeep grows with every level.
+   */
+  liftLevels: [
+    { speed: 1, capacity: 1, upkeep: 1, cost: 0 },
+    { speed: 1.4, capacity: 1.5, upkeep: 1.5, cost: 0.8 },
+    { speed: 1.9, capacity: 2, upkeep: 2, cost: 1.6 },
+  ],
 
   people: {
     /** Walking speed in cells per game minute. */
@@ -307,3 +337,30 @@ export const EVENTS = {
   },
 } as const;
 
+
+/**
+ * Goals shown to the player, worked through in order (a few at a time).
+ * `type` says what is counted; `kind` narrows it to one room type; `reward` is paid when reached.
+ */
+export const GOALS = [
+  { id: 'firstOffice', type: 'rented', kind: 'office', target: 1, reward: 10_000 },
+  { id: 'firstHome', type: 'rented', kind: 'apartment', target: 2, reward: 15_000 },
+  { id: 'height5', type: 'height', target: 5, reward: 20_000 },
+  { id: 'pop50', type: 'population', target: 50, reward: 25_000 },
+  { id: 'shops', type: 'rooms', kind: 'shop', target: 2, reward: 30_000 },
+  { id: 'net20k', type: 'dailyNet', target: 20_000, reward: 30_000 },
+  { id: 'parking', type: 'parking', target: 1, reward: 40_000 },
+  { id: 'star3', type: 'stars', target: 3, reward: 60_000 },
+  { id: 'hotel', type: 'rooms', kind: 'hotel', target: 6, reward: 50_000 },
+  { id: 'height15', type: 'height', target: 15, reward: 80_000 },
+  { id: 'liftMax', type: 'liftLevel', target: 2, reward: 50_000 },
+  { id: 'vip', type: 'vipWins', target: 1, reward: 75_000 },
+  { id: 'net100k', type: 'dailyNet', target: 100_000, reward: 100_000 },
+  { id: 'star4', type: 'stars', target: 4, reward: 150_000 },
+  { id: 'height30', type: 'height', target: 30, reward: 200_000 },
+  { id: 'pop1000', type: 'population', target: 1000, reward: 250_000 },
+  { id: 'star5', type: 'stars', target: 5, reward: 500_000 },
+] as const;
+
+/** How many goals are shown at once. */
+export const ACTIVE_GOALS = 3;
