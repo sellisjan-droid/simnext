@@ -5,7 +5,7 @@
 
 export const BALANCE = {
   /** Money the player starts with. */
-  startMoney: 600_000,
+  startMoney: 250_000,
 
   /** Size of the building plot. */
   grid: {
@@ -13,6 +13,8 @@ export const BALANCE = {
     width: 80,
     /** Highest floor number you can build on (ground floor is 0). */
     maxFloor: 40,
+    /** Deepest basement floor (negative). */
+    minFloor: -6,
   },
 
   /** How fast the clock runs. */
@@ -28,10 +30,15 @@ export const BALANCE = {
   /** Every new piece of floor costs this much per cell. */
   floorCostPerCell: 200,
   lobbyCostPerCell: 500,
+  /** Digging out basement floors is more expensive. */
+  basementCostPerCell: 600,
+  /** Office and apartment rent goes up this much per floor above the ground (0.02 = 2%). */
+  rentBonusPerFloor: 0.02,
 
   /**
    * Room types. `stars` is the tower rating needed to unlock the room.
    * `ground` rooms may also be placed in the lobby on the ground floor.
+   * `basement` rooms may be placed below ground; `basementOnly` rooms only there.
    */
   rooms: {
     office: {
@@ -39,8 +46,10 @@ export const BALANCE = {
       cost: 40_000,
       stars: 1,
       ground: false,
-      /** Rent paid every day at midnight while rented. */
-      rentPerDay: 2_500,
+      basement: false,
+      basementOnly: false,
+      /** Rent paid every day at midnight while rented (on the first floor). */
+      rentPerDay: 5_000,
       /** People who work here. */
       people: 6,
     },
@@ -49,7 +58,9 @@ export const BALANCE = {
       cost: 55_000,
       stars: 1,
       ground: false,
-      rentPerDay: 2_000,
+      basement: false,
+      basementOnly: false,
+      rentPerDay: 4_000,
       people: 3,
     },
     shop: {
@@ -57,6 +68,8 @@ export const BALANCE = {
       cost: 70_000,
       stars: 2,
       ground: true,
+      basement: true,
+      basementOnly: false,
       /** Paid every day at midnight for staff and stock. */
       upkeepPerDay: 1_200,
       /** Earned for every customer. */
@@ -75,6 +88,8 @@ export const BALANCE = {
       cost: 110_000,
       stars: 2,
       ground: true,
+      basement: true,
+      basementOnly: false,
       upkeepPerDay: 2_500,
       incomePerVisit: 140,
       capacity: 14,
@@ -87,11 +102,73 @@ export const BALANCE = {
       cost: 30_000,
       stars: 3,
       ground: false,
-      upkeepPerDay: 200,
+      basement: false,
+      basementOnly: false,
+      upkeepPerDay: 300,
       /** Paid when a guest checks in. */
-      incomePerNight: 1_100,
+      incomePerNight: 2_200,
       /** Chance per evening that a free, reachable room gets a booking (at full mood). */
       bookingChance: 0.8,
+    },
+    security: {
+      width: 8,
+      cost: 60_000,
+      stars: 2,
+      ground: true,
+      basement: true,
+      basementOnly: false,
+      upkeepPerDay: 2_000,
+    },
+    housekeeping: {
+      width: 6,
+      cost: 40_000,
+      stars: 3,
+      ground: true,
+      basement: true,
+      basementOnly: false,
+      upkeepPerDay: 1_000,
+      /** Hotel rooms one post cleans per hour during cleaning hours. */
+      roomsPerHour: 3,
+      /** Hours when the cleaners work [from, to). */
+      hours: [10, 17],
+      /** Chance per day that a dirty room still gets cleaned without a post (a guest complains, staff help out). */
+      withoutChance: 0.25,
+    },
+    parking: {
+      width: 16,
+      cost: 80_000,
+      stars: 2,
+      ground: false,
+      basement: true,
+      basementOnly: true,
+      upkeepPerDay: 500,
+      /** Parking spaces in one garage. */
+      spaces: 16,
+      /** Earned every night for each space in use. */
+      feePerSpace: 120,
+      /** Spaces each rented office or apartment would like. */
+      wantOffice: 3,
+      wantApartment: 1,
+      /** With enough parking, vacant offices and apartments find tenants this much faster. */
+      tenantBoost: 1.5,
+      /** From 3 stars, tenants lose this much mood each night when parking is short. */
+      shortMoodPenalty: 3,
+    },
+    metro: {
+      width: 24,
+      cost: 350_000,
+      stars: 3,
+      ground: false,
+      basement: true,
+      basementOnly: true,
+      upkeepPerDay: 4_000,
+      /** Fare share earned for every passenger who gets off here. */
+      incomePerVisit: 12,
+      /** Passengers per hour who come to shop or eat, at one star (scaled like visitors). */
+      visitorsPerHour: 30,
+      /** Minutes between trains. */
+      trainEvery: 12,
+      open: [5.5, 24],
     },
   },
 
@@ -127,6 +204,16 @@ export const BALANCE = {
       climbMinutes: 1.2,
     },
   },
+
+  /**
+   * Elevator upgrades, bought by clicking a lift with Bekijken. Level 0 is as built.
+   * Each level multiplies speed and capacity; upkeep grows with every level.
+   */
+  liftLevels: [
+    { speed: 1, capacity: 1, upkeep: 1, cost: 0 },
+    { speed: 1.4, capacity: 1.5, upkeep: 1.5, cost: 0.8 },
+    { speed: 1.9, capacity: 2, upkeep: 2, cost: 1.6 },
+  ],
 
   people: {
     /** Walking speed in cells per game minute. */
@@ -171,6 +258,20 @@ export const BALANCE = {
     moveOutBelow: 25,
   },
 
+  /**
+   * Rent levels the player can pick per room: low, normal, high.
+   * `price` scales the rent, `findTenant` the chance a new tenant or guest comes,
+   * `moodPerDay` changes the tenants' mood every night.
+   */
+  rentLevels: [
+    { price: 0.7, findTenant: 1.8, moodPerDay: 4 },
+    { price: 1, findTenant: 1, moodPerDay: 0 },
+    { price: 1.4, findTenant: 0.4, moodPerDay: -6 },
+  ],
+
+  /** A new tenant pays this many days of rent up front as a deposit. */
+  depositDays: 2,
+
   /** Chance per game hour that a vacant, reachable office or apartment finds a tenant. */
   rentChancePerHour: 0.35,
 
@@ -179,10 +280,10 @@ export const BALANCE = {
    * More stars unlock rooms and bring more visitors.
    */
   stars: [
-    { stars: 2, population: 60 },
-    { stars: 3, population: 200 },
-    { stars: 4, population: 450 },
-    { stars: 5, population: 900 },
+    { stars: 2, population: 80, needs: null },
+    { stars: 3, population: 250, needs: 'security' },
+    { stars: 4, population: 600, needs: 'vip' },
+    { stars: 5, population: 1200, needs: 'metro' },
   ],
   /** Visitor multiplier per star rating (index = stars). */
   visitorBoost: [0, 1, 1, 1.5, 2, 2.6],
@@ -191,3 +292,75 @@ export const BALANCE = {
 export type RoomKind = keyof typeof BALANCE.rooms;
 export type ShaftKind = 'elevator' | 'express';
 export const ROOM_KINDS = Object.keys(BALANCE.rooms) as RoomKind[];
+
+/** Random events. Chances are per day; at most one big event runs at a time. */
+export const EVENTS = {
+  /** No events before this day. */
+  firstDay: 2,
+  vip: {
+    chance: 0.2,
+    /** Chance instead, while a good VIP visit is all that stands between you and the next star. */
+    neededChance: 0.45,
+    stars: 2,
+    /** The VIP is happy when the whole trip takes at most this many minutes. */
+    goodTripMinutes: 15,
+    /** Reward per star when the visit goes well. */
+    rewardPerStar: 25_000,
+    moodEffect: 8,
+  },
+  fire: {
+    chance: 0.12,
+    stars: 2,
+    minRooms: 6,
+    /** Cost of calling the fire brigade. */
+    extinguishCost: 10_000,
+    /** Minutes until a burning room is lost. */
+    burnMinutes: 120,
+    /** Every this many minutes the fire may jump to a neighbouring room. */
+    spreadEvery: 30,
+    spreadChance: 0.35,
+    /** With a security post: fires start this much less often, never spread and cost less to put out. */
+    securityChanceFactor: 0.5,
+    securityCostFactor: 0.5,
+  },
+  convention: {
+    chance: 0.2,
+    stars: 2,
+    /** Visitor multiplier during the convention. */
+    boost: 2.2,
+    hours: [8, 20],
+  },
+  blackout: {
+    chance: 0.08,
+    stars: 1,
+    minutes: 60,
+  },
+} as const;
+
+
+/**
+ * Goals shown to the player, worked through in order (a few at a time).
+ * `type` says what is counted; `kind` narrows it to one room type; `reward` is paid when reached.
+ */
+export const GOALS = [
+  { id: 'firstOffice', type: 'rented', kind: 'office', target: 1, reward: 10_000 },
+  { id: 'firstHome', type: 'rented', kind: 'apartment', target: 2, reward: 15_000 },
+  { id: 'height5', type: 'height', target: 5, reward: 20_000 },
+  { id: 'pop50', type: 'population', target: 50, reward: 25_000 },
+  { id: 'shops', type: 'rooms', kind: 'shop', target: 2, reward: 30_000 },
+  { id: 'net20k', type: 'dailyNet', target: 20_000, reward: 30_000 },
+  { id: 'parking', type: 'parking', target: 1, reward: 40_000 },
+  { id: 'star3', type: 'stars', target: 3, reward: 60_000 },
+  { id: 'hotel', type: 'rooms', kind: 'hotel', target: 6, reward: 50_000 },
+  { id: 'height15', type: 'height', target: 15, reward: 80_000 },
+  { id: 'liftMax', type: 'liftLevel', target: 2, reward: 50_000 },
+  { id: 'vip', type: 'vipWins', target: 1, reward: 75_000 },
+  { id: 'net100k', type: 'dailyNet', target: 100_000, reward: 100_000 },
+  { id: 'star4', type: 'stars', target: 4, reward: 150_000 },
+  { id: 'height30', type: 'height', target: 30, reward: 200_000 },
+  { id: 'pop1000', type: 'population', target: 1000, reward: 250_000 },
+  { id: 'star5', type: 'stars', target: 5, reward: 500_000 },
+] as const;
+
+/** How many goals are shown at once. */
+export const ACTIVE_GOALS = 3;
