@@ -231,6 +231,9 @@ function drawRoom(g: Graphics, room: Room): void {
     case 'housekeeping':
       drawHousekeeping(g, px, y, pw, surf);
       break;
+    case 'parking':
+      drawParking(g, px, y, pw, surf);
+      break;
   }
   g.rect(px, y + FLOOR_H - SLAB, pw, SLAB).fill(C.slab);
   // Thin dividing walls.
@@ -261,6 +264,7 @@ export function roomSpots(room: Room): number[] {
       return Array.from({ length: 10 }, (_, i) => 30 + i * 32);
     case 'security':
     case 'housekeeping':
+    case 'parking':
       return [];
   }
 }
@@ -471,6 +475,23 @@ function drawHousekeeping(g: Graphics, px: number, y: number, pw: number, surf: 
   g.rect(px + 79, surf - 4, 8, 3).fill(0xdcdcdc);
 }
 
+/** Width in pixels of one parking bay. */
+export const BAY_W = 30;
+
+function drawParking(g: Graphics, px: number, y: number, pw: number, surf: number): void {
+  // Bare concrete with pillars, painted bays and a green exit sign.
+  g.rect(px, y, pw, FLOOR_H).fill(0x7d8288);
+  g.rect(px, y, pw, 5).fill(0x5f6469);
+  g.rect(px, surf - 3, pw, 3).fill(0x4b4f54);
+  for (let lx = px + 20; lx < px + pw - 10; lx += 60) g.rect(lx, y + 5, 10, 2).fill(0xfff6c8);
+  for (let bx = px + 6; bx + BAY_W <= px + pw - 4; bx += BAY_W) g.rect(bx, surf - 3, 1.5, 3).fill(0xf2f2f2);
+  for (let cx = px + 4 + BAY_W * 4; cx < px + pw - 8; cx += BAY_W * 4) g.rect(cx - 3, y + 5, 6, surf - y - 8).fill(0x9aa0a6);
+  g.rect(px, y + 20, pw, 3).fill({ color: 0xf6c453, alpha: 0.8 });
+  for (let sx = px; sx < px + pw; sx += 12) g.rect(sx, y + 20, 6, 3).fill(0x2b2b2b);
+  g.roundRect(px + pw - 30, y + 8, 22, 9, 2).fill(0x2e9d4f);
+  g.rect(px + pw - 26, y + 11.5, 14, 2).fill(0xffffff);
+}
+
 function drawMetro(g: Graphics, px: number, y: number, pw: number, surf: number): void {
   // White tiled wall with a coloured band, a track bed at the back, and the platform in front.
   g.rect(px, y, pw, FLOOR_H).fill(0xe9edf0);
@@ -542,9 +563,13 @@ function drawShaft(g: Graphics, s: Shaft): void {
     g.rect(px, surf, pw, SLAB).fill(C.slab);
     g.rect(px + pw / 2 - 3, surf - 40, 6, 3).fill(s.kind === 'express' ? 0xf2c14e : 0x7fd1ff);
   }
-  // Machine room on top.
+  // Machine room on top, with a gold chevron for every upgrade.
   g.rect(px - 2, y - 10, pw + 4, 10).fill(0x3a3f47);
   g.rect(px + 4, y - 7, pw - 8, 4).fill(0x555c66);
+  for (let i = 0; i < (s.level ?? 0); i++) {
+    const cx = px + pw / 2 - ((s.level - 1) * 7) / 2 + i * 7;
+    g.poly([cx - 3, y - 3, cx, y - 8, cx + 3, y - 3]).fill(0xf6c453);
+  }
 }
 
 /** Outer walls and roof edges, so the tower reads as one building. */

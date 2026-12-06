@@ -1,8 +1,8 @@
 import { Container, Graphics, Text } from 'pixi.js';
 import { BALANCE } from '../config/balance';
 import type { Look, Person, Simulation } from '../game/sim';
-import type { Room } from '../game/world';
-import { roomSpots } from './building';
+import { liftStats, type Room } from '../game/world';
+import { BAY_W, roomSpots } from './building';
 import { CELL_W, FLOOR_H, SLAB, floorSurface, floorTop, seededRandom } from './geometry';
 
 /** Visible part of the world, in world pixels. */
@@ -134,6 +134,11 @@ export class Actors {
     }
 
     const sleeping = hour >= 23 || hour < 6.5;
+    // Cars in the garages: one drawn car stands for a few parking spaces, fewer at night.
+    const park = sim.parking;
+    const bays = Math.floor((BALANCE.rooms.parking.width * CELL_W - 10) / BAY_W);
+    const daytime = hour >= 8 && hour < 18 ? 1 : 0.55;
+    const parked = { left: Math.round((park.used / BALANCE.rooms.parking.spaces) * bays * daytime) };
     for (const room of w.rooms.values()) {
       const px = room.x * CELL_W;
       const y = floorTop(room.floor);
@@ -146,8 +151,9 @@ export class Actors {
       const venue = room.kind === 'shop' || room.kind === 'restaurant';
       const open = venue && isOpen(room, hour);
       const metroOpen = room.kind === 'metro' && hour >= BALANCE.rooms.metro.open[0] && hour < BALANCE.rooms.metro.open[1];
-      const lit = room.fire > 0 || room.kind === 'security' || room.kind === 'housekeeping' || (room.kind === 'metro' ? metroOpen : venue ? open : people.length > 0 && !(sleeping && room.kind !== 'office'));
+      const lit = room.fire > 0 || room.kind === 'security' || room.kind === 'housekeeping' || room.kind === 'parking' || (room.kind === 'metro' ? metroOpen : venue ? open : people.length > 0 && !(sleeping && room.kind !== 'office'));
       if (room.kind === 'metro') this.drawTrain(g, room, metroOpen);
+      if (room.kind === 'parking') this.drawCars(g, room, parked);
       if (dark > 0.02) {
         if (lit) {
           g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0xffc860, alpha: dark * 0.14 });
@@ -157,7 +163,7 @@ export class Actors {
         }
       }
       if (sim.blackout && room.fire === 0) g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0x050816, alpha: 0.3 });
-      if (!lit && !venue && room.kind !== 'hotel' && room.kind !== 'metro' && room.kind !== 'security' && room.kind !== 'housekeeping' && !room.rented) {
+      if (!lit && !venue && room.kind !== 'hotel' && room.kind !== 'metro' && room.kind !== 'security' && room.kind !== 'housekeeping' && room.kind !== 'parking' && !room.rented) {
         g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0x1a1f2b, alpha: 0.28 });
       }
 
@@ -219,7 +225,7 @@ export class Actors {
       const ch = FLOOR_H - SLAB - 6;
       const top = -(car.floor + 1) * FLOOR_H + 6;
       if (!inView(px, top, cw, ch)) continue;
-      const spec = BALANCE.transport[s.kind];
+      const spec = liftStats(s);
       g.rect(px, top, cw, ch).fill(s.kind === 'express' ? 0xc9a13a : 0x9aa1ab);
       g.rect(px + 2, top + 2, cw - 4, ch - 4).fill(0xfff1c9);
       // Riders standing inside.
@@ -313,6 +319,27 @@ export class Actors {
     const a = 0.6 + 0.4 * Math.sin(this.time * 6);
     const r = 3.5;
     g.poly([x, y - r, x + 1, y - 1, x + r, y, x + 1, y + 1, x, y + r, x - 1, y + 1, x - r, y, x - 1, y - 1]).fill({ color: 0xffe066, alpha: a });
+  }
+
+  /** Parked cars in a garage; `parked` holds how many cars are left to place. */
+  private drawCars(g: Graphics, room: Room, parked: { left: number }): void {
+    const px = room.x * CELL_W;
+    const surf = floorSurface(room.floor);
+    const colors = [0xd9534f, 0x2e86c1, 0xf4f4f4, 0x333333, 0x5cb85c, 0xf0ad4e, 0x8e44ad];
+    const bays = Math.floor((room.width * CELL_W - 10) / BAY_W);
+    for (let i = 0; i < bays && parked.left > 0; i++) {
+      // Leave a gap now and then so the garage doesn't look like a grid.
+      if ((room.id * 7 + i * 3) % 5 === 0 && parked.left < bays) continue;
+      parked.left--;
+      const cx = px + 8 + i * BAY_W;
+      const color = colors[(room.id + i * 5) % colors.length];
+      g.roundRect(cx, surf - 12, 24, 8, 3).fill(color);
+      g.roundRect(cx + 5, surf - 17, 13, 6, 2).fill(color);
+      g.rect(cx + 7, surf - 16, 4, 4).fill(0xbfe3f5);
+      g.rect(cx + 12, surf - 16, 4, 4).fill(0xbfe3f5);
+      g.circle(cx + 6, surf - 4, 2.6).fill(0x1b1b1b);
+      g.circle(cx + 18, surf - 4, 2.6).fill(0x1b1b1b);
+    }
   }
 
   /** A metro train that rolls in, waits and leaves again. */
