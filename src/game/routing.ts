@@ -51,7 +51,7 @@ export class Router {
       this.stops.push(s);
     };
     for (const s of w.shafts.values()) {
-      for (let f = s.bottom; f <= s.top; f++) add({ tid: s.id, stairs: false, floor: f, x: w.shaftCenter(s) });
+      for (let f = s.bottom; f <= s.top; f++) if (!s.skip.includes(f)) add({ tid: s.id, stairs: false, floor: f, x: w.shaftCenter(s) });
     }
     for (const s of w.stairs.values()) {
       add({ tid: s.id, stairs: true, floor: s.floor, x: w.stairsPoint(s, s.floor) });
@@ -64,7 +64,7 @@ export class Router {
     if (a.stairs) return BALANCE.transport.stairs.climbMinutes * Math.abs(a.floor - b.floor);
     const shaft = this.world.shafts.get(a.tid)!;
     const spec = liftStats(shaft);
-    const queue = shaft.waiting.length / spec.capacity;
+    const queue = shaft.waiting.length / (spec.capacity * shaft.cars.length);
     return BALANCE.people.rideOverheadMinutes + queue * 4 + Math.abs(a.floor - b.floor) / spec.speed;
   }
 

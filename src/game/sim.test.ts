@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BALANCE, GOALS } from '../config/balance';
 import { Simulation, type SimTexts } from './sim';
-import { World, liftStats } from './world';
+import { World, extraCarCost, liftStats, type Shaft } from './world';
 
 const texts: SimTexts = { movedIn: () => 'in', movedOut: () => 'out', dayReport: () => 'day', newStar: (s) => `star ${s}`, event: (m) => m.type };
 
@@ -355,12 +355,12 @@ describe('Prices and cleaning', () => {
     const { w, office } = smallTower();
     const sim = new Simulation(w, texts, seeded(5));
     const normal = sim.rentOf(office);
-    sim.cycleRentLevel(office); // high
+    sim.setRentLevel(office, 2);
     expect(office.rentLevel).toBe(2);
     expect(sim.rentOf(office)).toBeGreaterThan(normal);
-    sim.cycleRentLevel(office); // low
+    sim.setRentLevel(office, 0);
     expect(sim.rentOf(office)).toBeLessThan(normal);
-    sim.cycleRentLevel(office); // back to normal
+    sim.setRentLevel(office, 1);
     expect(sim.rentOf(office)).toBe(normal);
     // A tenant paying high rent ends up less happy than one paying normal rent.
     const moodAfterDay = (level: number) => {
@@ -444,5 +444,220 @@ describe('Goals', () => {
     expect(sim.messages.some((m) => m.text === 'goalDone')).toBe(true);
     const loaded = new Simulation(World.fromData(w.toData()), texts, seeded(9), JSON.parse(JSON.stringify(sim.toData())));
     expect(loaded.goalsDone.has('firstOffice')).toBe(true);
+  });
+});
+
+describe('Deposits', () => {
+  it('gives the deposit back, so losing tenants never pays', () => {
+    const { w, office } = smallTower();
+    const sim = new Simulation(w, texts, seeded(3));
+    for (const g of GOALS) sim.goalsDone.add(g.id);
+    office.unreachable = true;
+    const start = w.money;
+    sim.moveIn(office);
+    const deposit = office.tenant!.deposit;
+    expect(deposit).toBe(sim.rentOf(office) * BALANCE.depositDays);
+    expect(w.money).toBe(start + deposit);
+    office.mood = 0;
+    while (sim.day === 1) sim.step(0.25);
+    expect(office.rented).toBe(false);
+    // One night of rent came in, but the refund, doing up the room and the lift cost more.
+    expect(w.money).toBeLessThan(start + sim.rentOf(office));
+    expect(office.tenant).toBeUndefined();
+  });
+
+  it('gives the deposit back when the room is demolished', () => {
+    const { w, office } = smallTower();
+    const sim = new Simulation(w, texts, seeded(3));
+    const start = w.money;
+    sim.moveIn(office);
+    sim.onRoomRemoved(w.demolish(office.floor, office.x).room!);
+    expect(w.money).toBe(start);
+    expect(sim.people.size).toBe(0);
+  });
+});
+
+describe('Lift control', () => {
+  /** Ten floors of offices on one lift. */
+  function busyTower(cars: number, home: number | null = null) {
+    const w = new World(40, 12, 100_000_000);
+    w.buildStrip('lobby', 0, 0, 39);
+    w.buildShaft('elevator', 0, 20, 10);
+    for (let f = 1; f <= 10; f++) {
+      w.buildStrip('floor', f, 0, 39);
+      w.buildRoom('office', f, 8);
+      w.buildRoom('office', f, 24);
+    }
+    const sim = new Simulation(w, texts, seeded(9));
+    const shaft = [...w.shafts.values()][0] as Shaft;
+    while (shaft.cars.length < cars) sim.addCar(shaft);
+    shaft.home = home;
+    for (const r of w.rooms.values()) sim.moveIn(r);
+    return { w, sim, shaft };
+  }
+
+  it('shortens waiting with more cars, and leaves nobody behind', () => {
+    const waits = [1, 3].map((cars) => {
+      const { sim } = busyTower(cars, 0);
+      run(sim, 22 * 60);
+      expect([...sim.people.values()].filter((p) => p.state === 'waiting' || p.state === 'riding').length).toBe(0);
+      return sim.averageWait;
+    });
+    expect(waits[1]).toBeLessThan(waits[0] / 2);
+  });
+
+  it('sells cars up to the maximum and charges upkeep for each', () => {
+    const { shaft, sim, w } = busyTower(1);
+    const one = liftStats(shaft).upkeepPerDay;
+    const money = w.money;
+    const cost = extraCarCost(shaft)!;
+    expect(sim.addCar(shaft)).toBe(cost);
+    expect(w.money).toBe(money - cost);
+    expect(liftStats(shaft).upkeepPerDay).toBe(one * 2);
+    while (sim.addCar(shaft) !== null);
+    expect(shaft.cars.length).toBe(BALANCE.cars.max);
+  });
+
+  it('sends empty cars to the chosen floor', () => {
+    const { shaft, sim } = busyTower(2, 5);
+    run(sim, 22 * 60);
+    expect(shaft.cars.map((c) => c.floor)).toEqual([5, 5]);
+  });
+
+  it('skips floors in routes, keeps two stops, and finishes trips under way', () => {
+    const { w, shaft, sim } = busyTower(1);
+    expect(sim.router.find({ floor: 0, x: 1 }, { floor: 4, x: 10 })).not.toBeNull();
+    run(sim, 2.5 * 60); // the morning rush is on
+    expect(w.toggleStop(shaft, 4)).toBe(true);
+    expect(sim.router.find({ floor: 0, x: 1 }, { floor: 4, x: 10 })).toBeNull();
+    run(sim, 20 * 60);
+    expect([...sim.people.values()].filter((p) => p.state === 'waiting' || p.state === 'riding').length).toBe(0);
+    for (let f = 0; f <= 8; f++) if (f !== 4) w.toggleStop(shaft, f);
+    expect(w.toggleStop(shaft, 9)).toBe(false);
+  });
+
+  it('loads saves from before lifts had several cars', () => {
+    const { w } = smallTower();
+    const old = JSON.parse(JSON.stringify(w.toData()));
+    const s = old.shafts[0];
+    s.car = { floor: 2, dir: 0, state: 'idle', timer: 0, riders: [] };
+    for (const k of ['cars', 'skip', 'home', 'wait']) delete s[k];
+    const copy = [...World.fromData(old).shafts.values()][0];
+    expect(copy.cars.length).toBe(1);
+    expect(copy.cars[0].floor).toBe(2);
+    expect(copy.skip).toEqual([]);
+  });
+});
+
+describe('Tenants', () => {
+  it('get two different wishes, and unmet wishes lower the mood', () => {
+    const { w, office } = smallTower();
+    const sim = new Simulation(w, texts, seeded(3));
+    sim.moveIn(office);
+    const t = office.tenant!;
+    expect(new Set(t.wishes).size).toBe(2);
+    t.wishes = ['view', 'cheap']; // third floor, normal price: neither is met
+    expect(sim.wishMet(office, 'view')).toBe(false);
+    office.mood = 45;
+    for (const p of sim.people.values()) p.todo = [];
+    while (sim.day === 1) sim.step(0.25);
+    expect(office.mood).toBeLessThan(45);
+    expect(sim.topGripe(office)).not.toBeNull();
+    expect(sim.messages.some((m) => m.text === 'complaint')).toBe(true);
+  });
+
+  it('hear noisy neighbours', () => {
+    const w = new World(60, 10, 100_000_000);
+    w.buildStrip('lobby', 0, 0, 59);
+    w.buildStrip('floor', 1, 0, 59);
+    const home = w.buildRoom('apartment', 1, 0)!;
+    const sim = new Simulation(w, texts, seeded(3));
+    expect(sim.isNoisy(home)).toBe(false);
+    w.buildRoom('office', 1, 12);
+    expect(sim.isNoisy(home)).toBe(true);
+  });
+
+  it('ask questions whose answers matter', () => {
+    const { w, office } = smallTower();
+    const sim = new Simulation(w, texts, seeded(3));
+    sim.moveIn(office);
+    const ask = (kind: 'repair' | 'discount') => (sim.request = { kind, roomId: office.id, until: sim.minutes + 60 });
+    ask('repair');
+    const money = w.money;
+    const mood = office.mood;
+    expect(sim.answerRequest(true)).toBe(true);
+    expect(w.money).toBeLessThan(money);
+    expect(office.mood).toBeGreaterThan(mood);
+    ask('discount');
+    sim.answerRequest(true);
+    expect(office.rentLevel).toBe(0);
+    ask('repair');
+    run(sim, 61); // no answer counts as no
+    expect(sim.request).toBeNull();
+  });
+
+  it('want offices only while there are homes for the staff', () => {
+    const w = new World(80, 10, 100_000_000);
+    w.buildStrip('lobby', 0, 0, 79);
+    w.buildStrip('floor', 1, 0, 79);
+    const offices = [0, 9, 18, 27, 36, 45].map((x) => w.buildRoom('office', 1, x)!);
+    const home = w.buildRoom('apartment', 1, 60)!;
+    const sim = new Simulation(w, texts, seeded(3));
+    expect(sim.demandFor('office')).toBe(1);
+    for (const o of offices) o.rented = true;
+    expect(sim.demandFor('office')).toBeLessThan(1);
+    home.rented = true;
+    expect(sim.demandFor('office')).toBe(1);
+  });
+});
+
+describe('Bank, losing and winning', () => {
+  it('lends up to a limit and charges interest', () => {
+    const { w } = smallTower();
+    const sim = new Simulation(w, texts, seeded(3));
+    const before = w.money;
+    while (sim.borrow());
+    expect(sim.loan).toBe(sim.loanLimit);
+    expect(w.money).toBe(before + sim.loan);
+    expect(sim.interest).toBeGreaterThan(0);
+    while (sim.repay());
+    expect(sim.loan).toBe(0);
+    expect(w.money).toBe(before);
+  });
+
+  it('ends after three nights in the red, with one rescue', () => {
+    const { w } = smallTower();
+    w.rooms.clear();
+    const sim = new Simulation(w, texts, seeded(3));
+    for (const g of GOALS) sim.goalsDone.add(g.id);
+    w.money = -10_000;
+    run(sim, 2 * 24 * 60);
+    expect(sim.bankrupt).toBe(false);
+    run(sim, 24 * 60);
+    expect(sim.bankrupt).toBe(true);
+    expect(sim.rescue()).toBe(true);
+    expect(w.money).toBe(BALANCE.bank.rescueMoney);
+    sim.bankrupt = true;
+    expect(sim.rescue()).toBe(false);
+  });
+
+  it('is won after three good days at five stars', () => {
+    const { w, office } = smallTower(100_000_000);
+    const sim = new Simulation(w, texts, seeded(3));
+    sim.stars = 4;
+    sim.vipWins = 1;
+    w.buildStrip('floor', -1, 0, 39);
+    w.buildRoom('metro', -1, 2);
+    sim.moveIn(office);
+    Object.defineProperty(sim, 'population', { get: () => 10_000 });
+    run(sim, 61);
+    expect(sim.stars).toBe(5);
+    for (let i = 0; i < 4 && !sim.wonOnDay; i++) {
+      office.mood = 100;
+      run(sim, 24 * 60);
+    }
+    expect(sim.wonOnDay).toBeGreaterThan(0);
+    const loaded = new Simulation(World.fromData(w.toData()), texts, seeded(4), JSON.parse(JSON.stringify(sim.toData())));
+    expect(loaded.wonOnDay).toBe(sim.wonOnDay);
   });
 });

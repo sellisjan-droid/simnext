@@ -650,8 +650,290 @@ button.primary {
   background: linear-gradient(90deg, #3fae5f, #8be39f);
 }
 
-@media (max-width: 700px) {
-  #goals {
+/* ---- Room and lift panel ---- */
+
+#game canvas {
+  touch-action: none;
+}
+
+#inspector {
+  position: absolute;
+  right: 12px;
+  top: 84px;
+  width: 290px;
+  max-height: calc(100vh - 220px);
+  overflow: auto;
+  padding: 12px 14px;
+  background: var(--panel-solid);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  z-index: 3;
+}
+
+/* Keep messages readable next to the open panel. */
+.inspecting #messages {
+  right: 314px;
+}
+
+#finance-body td:not(:first-child) {
+  white-space: nowrap;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#inspector h3 {
+  margin: 0 30px 6px 0;
+  font-size: 15px;
+  color: var(--accent);
+}
+
+#inspector h4 {
+  margin: 10px 0 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#inspector p {
+  margin: 6px 0;
+}
+
+#inspector .quote {
+  font-style: italic;
+  color: #ffc9a3;
+}
+
+#insp-close {
+  float: right;
+  padding: 2px 9px;
+}
+
+.moodbar {
+  height: 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.moodbar div {
+  height: 100%;
+}
+
+.moodbar .ok {
+  background: var(--good);
+}
+
+.moodbar .mid {
+  background: #f0ad4e;
+}
+
+.moodbar .low {
+  background: var(--bad);
+}
+
+.seg {
+  display: flex;
+  gap: 4px;
+}
+
+.seg button {
+  flex: 1;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.stops {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.stops button {
+  padding: 5px 0;
+  font-size: 12px;
+}
+
+#insp-home {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: #232c40;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 6px;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.panel .row.left {
+  justify-content: flex-start;
+}
+
+/* ---- Question from a tenant ---- */
+
+#request {
+  position: absolute;
+  left: 50%;
+  bottom: 125px;
+  transform: translateX(-50%);
+  width: min(380px, calc(100vw - 24px));
+  padding: 10px 14px;
+  background: var(--panel-solid);
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  font-size: 13px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  z-index: 2;
+}
+
+#request .who {
+  font-weight: 700;
+}
+
+#request .who span {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+#request p {
+  margin: 5px 0 9px;
+}
+
+#request .row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#goals .goal.first {
+  display: block;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+#tools button.guide {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+#won-stats {
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+#won-stats td:last-child {
+  text-align: right;
+  font-weight: 700;
+}
+
+.panel summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.keys.touch {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .keys.touch {
+    display: block;
+  }
+  .keys.mouse,
+  #tools .key {
     display: none;
+  }
+}
+
+/* ---- Small screens: one scrolling row of tools, everything else folded ---- */
+
+@media (max-width: 700px) {
+  #topbar {
+    gap: 4px 12px;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .brand,
+  #star-title,
+  #hint,
+  #tools .sep {
+    display: none;
+  }
+  .stat {
+    min-width: 0;
+  }
+  #speed button {
+    min-width: 34px;
+    padding: 5px 6px;
+  }
+  #toolbar {
+    padding: 6px;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom));
+  }
+  #tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #tools button {
+    flex: 0 0 auto;
+    min-width: 66px;
+  }
+  #tools .cost {
+    display: block;
+  }
+  #goals {
+    top: 116px;
+    left: 8px;
+    width: 210px;
+    pointer-events: auto;
+  }
+  /* Folded: only the first goal shows. Tap to see all. */
+  #goals:not(.open) .goal:nth-child(n + 2) {
+    display: none;
+  }
+  #messages {
+    top: auto;
+    bottom: 92px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    flex-direction: column-reverse;
+  }
+  .inspecting #messages {
+    display: none;
+  }
+  #messages .msg {
+    font-size: 12px;
+    padding: 5px 9px;
+  }
+  #messages .msg:nth-child(n + 3) {
+    display: none;
+  }
+  #request {
+    bottom: 92px;
+  }
+  #inspector {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 88px;
+    width: auto;
+    max-height: 48vh;
+  }
+  .stops button {
+    padding: 9px 0;
   }
 }

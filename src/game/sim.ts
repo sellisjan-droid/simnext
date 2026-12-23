@@ -1,9 +1,15 @@
-import { ACTIVE_GOALS, BALANCE, EVENTS, GOALS, type RoomKind } from '../config/balance';
+import { ACTIVE_GOALS, BALANCE, EVENTS, GOALS, REQUESTS, WISHES, WISH_KINDS, type RequestKind, type RoomKind, type Wish } from '../config/balance';
 import { Router, type Leg, type Spot } from './routing';
-import type { Room, Shaft, Stairs } from './world';
-import { World, liftStats, liftUpgradeCost } from './world';
+import type { Car, Gripe, Room, Shaft, Stairs, Tenant } from './world';
+import { World, extraCarCost, liftStats, liftUpgradeCost, newCar } from './world';
 
 const DAY = 24 * 60;
+
+/** Floors with people waiting to go up and down. */
+interface Calls {
+  up: Set<number>;
+  down: Set<number>;
+}
 
 export type PersonKind = 'worker' | 'resident' | 'guest' | 'visitor' | 'vip';
 export type PersonState = 'away' | 'walking' | 'waiting' | 'riding' | 'climbing' | 'inside';
@@ -73,12 +79,22 @@ export interface DayReport {
   rent: number;
   upkeep: number;
   sales: number;
+  /** Average wait for a lift that day, in minutes. */
+  wait?: number;
+}
+
+/** A tenant asking the player something. */
+export interface TenantRequest {
+  kind: RequestKind;
+  roomId: number;
+  /** Absolute minutes when the tenant gives up waiting for an answer. */
+  until: number;
 }
 
 /** Text callbacks so the simulation stays independent of the UI language. */
 export interface SimTexts {
-  movedIn(kind: RoomKind, floor: number): string;
-  movedOut(kind: RoomKind, floor: number): string;
+  movedIn(kind: RoomKind, floor: number, name: number): string;
+  movedOut(kind: RoomKind, floor: number, name: number, reason: Gripe | null): string;
   dayReport(r: DayReport): string;
   newStar(stars: number): string;
   event(m: EventMessage): string;
@@ -96,7 +112,13 @@ export type EventMessage =
   | { type: 'conventionEnd' }
   | { type: 'blackoutStart' }
   | { type: 'blackoutEnd' }
-  | { type: 'broke' }
+  | { type: 'broke'; nightsLeft: number }
+  | { type: 'bankrupt' }
+  | { type: 'complaint'; kind: RoomKind; name: number; floor: number; about: Gripe }
+  | { type: 'finaleStart' }
+  | { type: 'finaleDay'; done: number; total: number }
+  | { type: 'finaleMissed' }
+  | { type: 'won' }
   | { type: 'starNeeds'; need: StarNeed }
   | { type: 'goalDone'; id: string; reward: number }
   | { type: 'allGoals' };
@@ -129,6 +151,16 @@ export interface SimData {
   vipWins?: number;
   history?: DayReport[];
   goalsDone?: string[];
+  loan?: number;
+  redNights?: number;
+  bankrupt?: boolean;
+  rescued?: boolean;
+  finaleDays?: number;
+  finaleStarted?: boolean;
+  wonOnDay?: number;
+  request?: TenantRequest | null;
+  waitToday?: { sum: number; n: number };
+  served?: number;
 }
 
 export type Goal = (typeof GOALS)[number];
@@ -152,6 +184,11 @@ const TOPS: Record<PersonKind, number[]> = {
   vip: [0xd4af37],
 };
 const BOTTOMS = [0x2c2f3a, 0x3d4a5c, 0x5a4632, 0x22262e, 0x6b7a8f];
+
+/** Rooms with a long-term tenant. */
+export function isHome(r: Room): boolean {
+  return r.kind === 'office' || r.kind === 'apartment';
+}
 
 const pick = <T>(arr: readonly T[], r: number): T => arr[Math.floor(r * arr.length) % arr.length];
 
@@ -181,6 +218,24 @@ export class Simulation {
   readonly goalsDone = new Set<string>();
   /** Reports of the last days, newest last. */
   readonly history: DayReport[] = [];
+  /** Money owed to the bank. */
+  loan = 0;
+  /** Midnights in a row with less than zero money. */
+  redNights = 0;
+  /** The bank took over; the game stands still. */
+  bankrupt = false;
+  /** The one-time rescue has been used. */
+  rescued = false;
+  /** Good days in a row during the final exam. */
+  finaleDays = 0;
+  private finaleStarted = false;
+  /** Day the game was won, 0 while it isn't. */
+  wonOnDay = 0;
+  /** Question from a tenant waiting for an answer. */
+  request: TenantRequest | null = null;
+  /** Lift rides so far, for the final statistics. */
+  served = 0;
+  private waitToday = { sum: 0, n: 0 };
   private nextPersonId = 1;
   private lastHour: number;
   private visitorDebt = 0;
@@ -205,6 +260,18 @@ export class Simulation {
       this.vipWins = data.vipWins ?? 0;
       if (data.history) this.history.push(...data.history);
       for (const id of data.goalsDone ?? []) this.goalsDone.add(id);
+      this.loan = data.loan ?? 0;
+      this.redNights = data.redNights ?? 0;
+      this.bankrupt = data.bankrupt ?? false;
+      this.rescued = data.rescued ?? false;
+      this.finaleDays = data.finaleDays ?? 0;
+      this.finaleStarted = data.finaleStarted ?? false;
+      this.wonOnDay = data.wonOnDay ?? 0;
+      this.request = data.request ?? null;
+      this.waitToday = data.waitToday ?? { sum: 0, n: 0 };
+      this.served = data.served ?? 0;
+      // Tenants from older saves get a name and wishes too; they never paid a deposit we can trace.
+      for (const r of world.rooms.values()) if (r.rented && isHome(r) && !r.tenant) r.tenant = this.newTenant(0);
     }
     this.lastHour = Math.floor(this.minutes / 60);
   }
@@ -221,6 +288,16 @@ export class Simulation {
       vipWins: this.vipWins,
       history: [...this.history],
       goalsDone: [...this.goalsDone],
+      loan: this.loan,
+      redNights: this.redNights,
+      bankrupt: this.bankrupt,
+      rescued: this.rescued,
+      finaleDays: this.finaleDays,
+      finaleStarted: this.finaleStarted,
+      wonOnDay: this.wonOnDay,
+      request: this.request,
+      waitToday: { ...this.waitToday },
+      served: this.served,
     };
   }
 
@@ -272,10 +349,11 @@ export class Simulation {
 
   /** Advance the game by a real-time delta in seconds. */
   update(realSeconds: number): void {
-    if (this.speed <= 0) return;
+    this.refreshReach();
+    if (this.speed <= 0 || this.bankrupt) return;
     let total = Math.min(realSeconds, 0.25) * BALANCE.time.minutesPerSecond * this.speed;
     // Small fixed steps keep elevators and walking stable at high speed.
-    while (total > 0) {
+    while (total > 0 && !this.bankrupt) {
       const dt = Math.min(total, 0.25);
       this.step(dt);
       total -= dt;
@@ -283,6 +361,7 @@ export class Simulation {
   }
 
   step(dt: number): void {
+    this.refreshReach();
     const before = this.minutes;
     this.minutes += dt;
     if (Math.floor(before / DAY) !== Math.floor(this.minutes / DAY)) this.onMidnight();
@@ -295,7 +374,8 @@ export class Simulation {
     this.stepEvents(dt);
     this.spawnVisitors(dt);
     for (const p of [...this.people.values()]) this.stepPerson(p, dt);
-    if (!this.blackout) for (const s of this.world.shafts.values()) this.stepCar(s, dt);
+    if (this.request && this.minutes >= this.request.until) this.answerRequest(false);
+    if (!this.blackout) for (const s of this.world.shafts.values()) for (const c of s.cars) this.stepCar(s, c, dt);
   }
 
   /** True while the power is out and elevators stand still. */
@@ -313,17 +393,114 @@ export class Simulation {
     return out;
   }
 
-  /** Daily rent of an office or apartment: higher floors pay more. */
   /** Rent minus upkeep that midnight will bring, at the current occupancy. */
   get dailyBalance(): number {
     let total = 0;
+    let rent = 0;
     for (const room of this.world.rooms.values()) {
       const spec = BALANCE.rooms[room.kind];
-      if (room.rented) total += this.rentOf(room);
+      if (room.rented) rent += this.rentOf(room);
       if ('upkeepPerDay' in spec) total -= spec.upkeepPerDay;
     }
     for (const s of this.world.shafts.values()) total -= liftStats(s).upkeepPerDay;
+    total += rent - Math.round(rent * this.taxRate) - this.interest;
     return total + this.parking.used * BALANCE.rooms.parking.feePerSpace;
+  }
+
+  get taxRate(): number {
+    return BALANCE.taxRate[this.stars];
+  }
+
+  // ---- Bank -------------------------------------------------------------
+
+  /** Interest due every midnight. */
+  get interest(): number {
+    return Math.round(this.loan * BALANCE.bank.interestPerDay);
+  }
+
+  get loanLimit(): number {
+    return BALANCE.bank.limitPerStar * this.stars;
+  }
+
+  borrow(): boolean {
+    const step = BALANCE.bank.step;
+    if (this.loan + step > this.loanLimit) return false;
+    this.loan += step;
+    this.world.money += step;
+    return true;
+  }
+
+  repay(): boolean {
+    const amount = Math.min(BALANCE.bank.step, this.loan);
+    if (amount <= 0 || this.world.money < amount) return false;
+    this.loan -= amount;
+    this.world.money -= amount;
+    return true;
+  }
+
+  /** Once per game the bank lets the player carry on: debts are gone and there is a little money. */
+  rescue(): boolean {
+    if (!this.bankrupt || this.rescued) return false;
+    this.rescued = true;
+    this.bankrupt = false;
+    this.redNights = 0;
+    this.loan = 0;
+    this.world.money = BALANCE.bank.rescueMoney;
+    return true;
+  }
+
+  // ---- Satisfaction and the final exam ----------------------------------
+
+  /** Average mood of all tenants, or null without tenants. */
+  get averageMood(): number | null {
+    let sum = 0;
+    let n = 0;
+    for (const r of this.world.rooms.values()) {
+      if (!r.rented || !isHome(r)) continue;
+      sum += r.mood;
+      n++;
+    }
+    return n ? sum / n : null;
+  }
+
+  /** Average wait for a lift today, or yesterday's while today has no rides yet. */
+  get averageWait(): number {
+    if (this.waitToday.n) return this.waitToday.sum / this.waitToday.n;
+    return this.history[this.history.length - 1]?.wait ?? 0;
+  }
+
+  /** The three things the final exam looks at. */
+  get finaleChecks(): { mood: boolean; wait: boolean; debt: boolean } {
+    const f = BALANCE.finale;
+    return { mood: (this.averageMood ?? 0) >= f.mood, wait: this.averageWait <= f.waitMinutes, debt: this.loan === 0 && this.world.money >= 0 };
+  }
+
+  private checkFinale(): void {
+    if (this.stars < 5 || this.wonOnDay) return;
+    if (!this.finaleStarted) return;
+    const c = this.finaleChecks;
+    if (!c.mood || !c.wait || !c.debt) {
+      if (this.finaleDays) this.tell({ type: 'finaleMissed' }, 'bad', 'bad');
+      this.finaleDays = 0;
+      return;
+    }
+    this.finaleDays++;
+    if (this.finaleDays >= BALANCE.finale.days) {
+      this.wonOnDay = this.day - 1;
+      this.tell({ type: 'won' }, 'star', 'star');
+    } else this.tell({ type: 'finaleDay', done: this.finaleDays, total: BALANCE.finale.days }, 'good', 'good');
+  }
+
+  // ---- Lifts ------------------------------------------------------------
+
+  /** Put one more car in a shaft. Returns the cost paid, or null if full or too expensive. */
+  addCar(shaft: Shaft): number | null {
+    const cost = extraCarCost(shaft);
+    if (cost === null || this.world.money < cost) return null;
+    this.world.money -= cost;
+    shaft.cars.push(newCar(shaft.home ?? shaft.bottom));
+    this.world.version++;
+    return cost;
   }
 
   /** What one night in this hotel room costs at its rent level. */
@@ -411,14 +588,14 @@ export class Simulation {
     return { want, have, used: Math.min(want, have) };
   }
 
-  /** Cycle a room's price: low, normal, high. Returns false for rooms without rent. */
-  cycleRentLevel(room: Room): boolean {
-    if (room.kind !== 'office' && room.kind !== 'apartment' && room.kind !== 'hotel') return false;
-    room.rentLevel = (room.rentLevel + 1) % BALANCE.rentLevels.length;
+  /** Set the price of an office, apartment or hotel room. */
+  setRentLevel(room: Room, level: number): void {
+    if (level < 0 || level >= BALANCE.rentLevels.length) return;
+    room.rentLevel = level;
     this.world.version++;
-    return true;
   }
 
+  /** Daily rent of an office or apartment: higher floors pay more. */
   rentOf(room: Room): number {
     const spec = BALANCE.rooms[room.kind];
     if (!('rentPerDay' in spec)) return 0;
@@ -435,9 +612,6 @@ export class Simulation {
   private rand(a: number, b: number): number {
     return a + (b - a) * this.rng();
   }
-
-  /** Deposits paid by new tenants today, reported together with the rent. */
-  private depositsToday = 0;
 
   private earn(amount: number, room: Room, show = true): void {
     this.world.money += amount;
@@ -460,6 +634,29 @@ export class Simulation {
 
   // ---- Calendar ---------------------------------------------------------
 
+  /** How keen new tenants are, 0..1. Offices need homes for their staff in the tower. */
+  demandFor(kind: RoomKind): number {
+    if (kind !== 'office') return 1;
+    let offices = 0;
+    let homes = 0;
+    for (const r of this.world.rooms.values()) {
+      if (r.kind === 'office' && r.rented) offices++;
+      if (r.kind === 'apartment' && r.rented) homes++;
+    }
+    const d = BALANCE.officeDemand;
+    return offices < d.free + homes * d.perHome ? 1 : d.low;
+  }
+
+  /** Check which vacant rooms can be reached, so the player can see what still needs a lift or stairs. */
+  refreshReach(): void {
+    if (this.reachVersion === this.world.version) return;
+    this.reachVersion = this.world.version;
+    for (const r of this.world.rooms.values()) {
+      r.unreachable = !r.rented && (isHome(r) || r.kind === 'hotel') && !this.reachableFromStreet(r);
+    }
+  }
+  private reachVersion = -1;
+
   private onHour(): void {
     const hour = Math.floor(this.hourOfDay);
     const park = this.parking;
@@ -468,8 +665,9 @@ export class Simulation {
       if (room.rented) continue;
       let pull = BALANCE.rentLevels[room.rentLevel].findTenant;
       if (parkingFree && (room.kind === 'office' || room.kind === 'apartment')) pull *= BALANCE.rooms.parking.tenantBoost;
+      pull *= this.demandFor(room.kind);
       if (room.kind === 'office' || room.kind === 'apartment') {
-        if (this.rng() < BALANCE.rentChancePerHour * pull && this.reachableFromStreet(room)) this.moveIn(room);
+        if (this.rng() < BALANCE.rentChancePerHour * pull && !room.unreachable) this.moveIn(room);
       } else if (room.kind === 'hotel' && hour === 16 && !room.dirty) {
         const chance = Math.min(1, BALANCE.rooms.hotel.bookingChance * pull) * (room.mood / 100) * Math.min(1, BALANCE.visitorBoost[this.stars]);
         if (this.rng() < chance && this.reachableFromStreet(room)) this.bookHotel(room);
@@ -477,6 +675,7 @@ export class Simulation {
     }
     this.cleanHotelRooms(hour);
     if (hour === 6) this.rollEvents();
+    if (hour === 9) this.rollRequest();
     this.checkStars();
   }
 
@@ -512,6 +711,10 @@ export class Simulation {
       this.stars++;
       this.say(this.texts.newStar(this.stars), 'star');
       this.cue('star');
+      if (this.stars === 5) {
+        this.finaleStarted = true;
+        this.tell({ type: 'finaleStart' }, 'star');
+      }
     }
   }
 
@@ -525,25 +728,38 @@ export class Simulation {
       room.earnedToday = 0;
     }
     for (const s of this.world.shafts.values()) upkeep += liftStats(s).upkeepPerDay;
+    const homeRent = rent;
     const park = this.parking;
     rent += park.used * BALANCE.rooms.parking.feePerSpace;
     const parkingShort = this.stars >= 3 && park.want > park.have;
+    // City tax on rent (not parking) and sales, and interest to the bank.
+    upkeep += Math.round((homeRent + this.salesToday) * this.taxRate) + this.interest;
     this.world.money += rent - upkeep;
-    rent += this.depositsToday;
-    this.depositsToday = 0;
-    this.history.push({ day: this.day - 1, rent, upkeep, sales: this.salesToday });
+    const wait = Math.round(this.averageWait * 10) / 10;
+    this.history.push({ day: this.day - 1, rent, upkeep, sales: this.salesToday, wait });
     if (this.history.length > 14) this.history.shift();
     this.say(this.texts.dayReport({ day: this.day - 1, rent, upkeep, sales: this.salesToday }), rent + this.salesToday >= upkeep ? 'info' : 'bad');
     this.salesToday = 0;
 
-    if (this.world.money < 0) this.tell({ type: 'broke' }, 'bad', 'bad');
+    this.checkFinale();
+    this.waitToday = { sum: 0, n: 0 };
     for (const room of [...this.world.rooms.values()]) {
       if ((room.kind === 'office' || room.kind === 'apartment') && room.rented) {
         const short = parkingShort ? BALANCE.rooms.parking.shortMoodPenalty : 0;
-        room.mood = Math.max(0, Math.min(100, room.mood + BALANCE.rentLevels[room.rentLevel].moodPerDay - short));
+        this.fadeGripes(room);
+        this.adjustMood(room.id, BALANCE.rentLevels[room.rentLevel].moodPerDay, 'price');
+        if (short) this.adjustMood(room.id, -short, 'parking');
+        for (const wish of room.tenant?.wishes ?? []) this.adjustMood(room.id, this.wishMet(room, wish) ? WISHES.met : WISHES.missed, wish);
       }
       if ((room.kind === 'office' || room.kind === 'apartment') && room.rented && room.mood < BALANCE.mood.moveOutBelow) this.moveOut(room);
+      else this.maybeComplain(room);
     }
+    // Three nights in the red and the bank takes over.
+    this.redNights = this.world.money < 0 ? this.redNights + 1 : 0;
+    if (this.redNights >= BALANCE.bank.redNights) {
+      this.bankrupt = true;
+      this.tell({ type: 'bankrupt' }, 'bad', 'alarm');
+    } else if (this.redNights) this.tell({ type: 'broke', nightsLeft: BALANCE.bank.redNights - this.redNights }, 'bad', 'bad');
     const dayStart = Math.floor(this.minutes / DAY) * DAY;
     for (const p of this.people.values()) if (!p.transient) this.planDay(p, dayStart);
   }
@@ -645,7 +861,7 @@ export class Simulation {
 
   startFire(room: Room, announce = true): void {
     room.fire = 0.01;
-    room.mood = Math.max(0, room.mood - 10);
+    this.adjustMood(room.id, -10, 'fire');
     if (announce) this.tell({ type: 'fireStart', kind: room.kind, floor: room.floor }, 'bad', 'alarm');
     else this.cue('alarm');
     // Everyone inside gets out.
@@ -729,6 +945,106 @@ export class Simulation {
     return p;
   }
 
+  /** A tenant with a name and two wishes that fit the current tower. */
+  private newTenant(deposit: number): Tenant {
+    const pool = WISH_KINDS.filter((w) => WISHES.stars[w] <= this.stars);
+    const wishes: Wish[] = [];
+    while (wishes.length < 2) wishes.push(pool.splice(Math.floor(this.rng() * pool.length) % pool.length, 1)[0]);
+    return { name: Math.floor(this.rng() * 1000), wishes, deposit, since: this.day, wait: null, gripes: {}, complained: false };
+  }
+
+  /** Is this wish of a tenant fulfilled right now? */
+  wishMet(room: Room, wish: Wish): boolean {
+    const near = (kind: RoomKind) => [...this.world.rooms.values()].some((r) => r.kind === kind && r.fire === 0 && Math.abs(r.floor - room.floor) <= WISHES.nearFloors);
+    switch (wish) {
+      case 'quiet':
+        return !this.isNoisy(room);
+      case 'view':
+        return room.floor >= WISHES.viewFloor;
+      case 'lift':
+        return (room.tenant?.wait ?? 0) <= WISHES.liftMinutes;
+      case 'cheap':
+        return room.rentLevel === 0;
+      case 'food':
+        return near('restaurant');
+      case 'shop':
+        return near('shop');
+      case 'safe':
+        return this.hasSecurity;
+      case 'parking':
+        return this.parking.have >= this.parking.want;
+    }
+  }
+
+  /** Noise from next door, above or below. Homes also hear offices. */
+  isNoisy(room: Room): boolean {
+    return this.neighbours(room).some(
+      (n) => n.kind === 'shop' || n.kind === 'restaurant' || n.kind === 'metro' || n.kind === 'parking' || (n.kind === 'office' && room.kind === 'apartment'),
+    );
+  }
+
+  /** What bothers a tenant most, or null when nothing much does. */
+  topGripe(room: Room): Gripe | null {
+    let best: Gripe | null = null;
+    let most = 1;
+    for (const [g, v] of Object.entries(room.tenant?.gripes ?? {})) {
+      if (v > most) {
+        most = v;
+        best = g as Gripe;
+      }
+    }
+    return best;
+  }
+
+  private fadeGripes(room: Room): void {
+    const g = room.tenant?.gripes;
+    if (g) for (const k of Object.keys(g) as Gripe[]) g[k] = g[k]! * 0.6;
+  }
+
+  /** Unhappy tenants say what is wrong, once until they are content again. */
+  private maybeComplain(room: Room): void {
+    const t = room.tenant;
+    if (!t || !room.rented) return;
+    if (room.mood >= 60) t.complained = false;
+    if (t.complained || room.mood >= WISHES.complainBelow) return;
+    const about = this.topGripe(room);
+    if (!about) return;
+    t.complained = true;
+    this.tell({ type: 'complaint', kind: room.kind, name: t.name, floor: room.floor, about }, 'bad');
+  }
+
+  // ---- Questions from tenants -------------------------------------------
+
+  /** Some mornings a tenant asks for something. */
+  private rollRequest(): void {
+    if (this.request || this.day < 2 || this.rng() >= REQUESTS.chancePerDay) return;
+    const homes = [...this.world.rooms.values()].filter((r) => r.rented && r.tenant && r.fire === 0);
+    if (homes.length < 3) return;
+    const room = homes[Math.floor(this.rng() * homes.length)];
+    const kinds: RequestKind[] = ['repair', room.kind === 'apartment' ? 'party' : 'advert'];
+    if (room.rentLevel > 0) kinds.push('discount');
+    this.request = { kind: kinds[Math.floor(this.rng() * kinds.length)], roomId: room.id, until: this.minutes + REQUESTS.minutes };
+    this.cue('event');
+  }
+
+  /** Answer the open question. Returns false when saying yes costs more than there is. */
+  answerRequest(yes: boolean): boolean {
+    const q = this.request;
+    if (!q) return false;
+    const room = this.world.rooms.get(q.roomId);
+    if (yes && q.kind === 'repair' && this.world.money < REQUESTS.repair.cost) return false;
+    this.request = null;
+    if (!room || !room.rented) return true;
+    const effect = REQUESTS[q.kind];
+    this.adjustMood(room.id, yes ? effect.yes : effect.no, 'refused');
+    if (!yes) return true;
+    if (q.kind === 'repair') this.world.money -= REQUESTS.repair.cost;
+    if (q.kind === 'discount') room.rentLevel = Math.max(0, room.rentLevel - 1);
+    if (q.kind === 'party') for (const n of this.neighbours(room)) if (n.tenant) this.adjustMood(n.id, REQUESTS.party.neighbours, 'neighbours');
+    if (q.kind === 'advert') this.earn(REQUESTS.advert.pay, room);
+    return true;
+  }
+
   moveIn(room: Room): void {
     room.rented = true;
     room.mood = BALANCE.mood.start;
@@ -744,12 +1060,12 @@ export class Simulation {
       const arriveNow = room.kind === 'apartment' || (hour >= s.officeArrive[0] && hour < s.officeLeave[0] - 1);
       if (arriveNow) this.addTodo(p, this.minutes + this.rand(5, 60), 'home');
     }
-    this.say(this.texts.movedIn(room.kind, room.floor), 'good');
-    // New tenants pay a deposit up front, so building pays off right away.
+    // New tenants pay a deposit up front and get it back when they leave.
     const deposit = this.rentOf(room) * BALANCE.depositDays;
+    room.tenant = this.newTenant(deposit);
+    this.say(this.texts.movedIn(room.kind, room.floor, room.tenant.name), 'good');
     if (deposit > 0) {
       this.world.money += deposit;
-      this.depositsToday += deposit;
       this.moneyPops.push({ amount: deposit, floor: room.floor, x: this.world.roomCenter(room) });
       this.cue('cash');
     }
@@ -758,9 +1074,13 @@ export class Simulation {
   private moveOut(room: Room): void {
     for (const id of room.peopleIds) this.removePerson(id);
     room.peopleIds = [];
+    this.say(this.texts.movedOut(room.kind, room.floor, room.tenant?.name ?? 0, this.topGripe(room)), 'bad');
+    // The deposit goes back, and the room needs doing up.
+    this.world.money -= (room.tenant?.deposit ?? 0) + Math.round(this.rentOf(room) * BALANCE.refurbishDays);
+    room.tenant = undefined;
     room.rented = false;
     room.mood = BALANCE.mood.start;
-    this.say(this.texts.movedOut(room.kind, room.floor), 'bad');
+    if (this.request?.roomId === room.id) this.request = null;
   }
 
   private bookHotel(room: Room): void {
@@ -853,7 +1173,7 @@ export class Simulation {
     }
     for (const s of this.world.shafts.values()) {
       s.waiting = s.waiting.filter((w) => w !== id);
-      s.car.riders = s.car.riders.filter((r) => r !== id);
+      for (const c of s.cars) c.riders = c.riders.filter((r) => r !== id);
     }
   }
 
@@ -880,9 +1200,11 @@ export class Simulation {
     p.todo = p.todo.filter((t) => t.at > this.minutes).sort((a, b) => a.at - b.at);
   }
 
-  private adjustMood(roomId: number, delta: number): void {
+  private adjustMood(roomId: number, delta: number, cause?: Gripe): void {
     const room = this.world.rooms.get(roomId);
-    if (room) room.mood = Math.max(0, Math.min(100, room.mood + delta));
+    if (!room) return;
+    room.mood = Math.max(0, Math.min(100, room.mood + delta));
+    if (delta < 0 && cause && room.tenant) room.tenant.gripes[cause] = (room.tenant.gripes[cause] ?? 0) - delta;
   }
 
   // ---- Getting around ---------------------------------------------------
@@ -990,7 +1312,7 @@ export class Simulation {
       }
     }
     if (!best) {
-      this.adjustMood(moodRoom, -BALANCE.mood.noRoutePenalty);
+      this.adjustMood(moodRoom, -BALANCE.mood.noRoutePenalty, 'noRoute');
       if (p.transient && p.state === 'away') this.removePerson(p.id);
       return;
     }
@@ -1115,10 +1437,10 @@ export class Simulation {
 
   /** Called when a trip can't be finished (e.g. a transport was demolished). Puts the person where they wanted to be. */
   private abortTrip(p: Person): void {
-    this.adjustMood(p.moodRoom, -BALANCE.mood.noRoutePenalty);
+    this.adjustMood(p.moodRoom, -BALANCE.mood.noRoutePenalty, 'noRoute');
     for (const s of this.world.shafts.values()) {
       s.waiting = s.waiting.filter((w) => w !== p.id);
-      s.car.riders = s.car.riders.filter((r) => r !== p.id);
+      for (const c of s.cars) c.riders = c.riders.filter((r) => r !== p.id);
     }
     p.legs = [];
     const room = this.world.rooms.get(p.tripTo);
@@ -1140,6 +1462,8 @@ export class Simulation {
 
   /** Clean up after the player demolished something. */
   onRoomRemoved(room: Room): void {
+    if (room.tenant) this.world.money -= room.tenant.deposit;
+    if (this.request?.roomId === room.id) this.request = null;
     for (const id of room.peopleIds) this.removePerson(id);
     for (const p of [...this.people.values()]) {
       if (p.atRoom === room.id) {
@@ -1154,7 +1478,7 @@ export class Simulation {
   }
 
   onShaftRemoved(shaft: Shaft): void {
-    for (const id of [...shaft.waiting, ...shaft.car.riders]) {
+    for (const id of [...shaft.waiting, ...shaft.cars.flatMap((c) => c.riders)]) {
       const p = this.people.get(id);
       if (p) this.abortTrip(p);
     }
@@ -1169,55 +1493,69 @@ export class Simulation {
 
   // ---- Elevators --------------------------------------------------------
 
+  /** Keep running averages of waiting times for the shaft, the tenant and the whole tower. */
+  private noteWait(shaft: Shaft, p: Person, waited: number): void {
+    const blend = (old: number | null, f: number) => (old === null ? waited : old + (waited - old) * f);
+    shaft.wait = blend(shaft.wait, 0.05);
+    this.waitToday.sum += waited;
+    this.waitToday.n++;
+    this.served++;
+    const tenant = this.world.rooms.get(p.homeId)?.tenant;
+    if (tenant) tenant.wait = blend(tenant.wait, 0.15);
+  }
+
   private destOf(id: number): number {
     const leg = this.people.get(id)?.legs[0];
     return leg?.type === 'ride' ? leg.toFloor : 0;
   }
 
-  /** Directions people waiting on a floor want to go. */
-  private callsAt(shaft: Shaft, floor: number): { up: boolean; down: boolean } {
-    let up = false;
-    let down = false;
+  /**
+   * Floors where people wait to go up or down, as seen by one car. Floors another
+   * car is already heading for are left out, so cars in one shaft share the work.
+   */
+  private callsFor(shaft: Shaft, car: Car): Calls {
+    const up = new Set<number>();
+    const down = new Set<number>();
+    if (!shaft.waiting.length) return { up, down };
+    const cap = liftStats(shaft).capacity;
+    const taken = new Set<number>();
+    for (const o of shaft.cars) if (o !== car && o.state === 'moving' && o.target !== null && o.riders.length < cap) taken.add(o.target);
     for (const id of shaft.waiting) {
       const p = this.people.get(id);
-      if (!p || p.floor !== floor) continue;
-      if (this.destOf(id) > floor) up = true;
-      else down = true;
+      if (!p || taken.has(p.floor)) continue;
+      (this.destOf(id) > p.floor ? up : down).add(p.floor);
     }
     return { up, down };
   }
 
-  private hasRequestBeyond(shaft: Shaft, floor: number, dir: number): boolean {
-    for (const id of shaft.car.riders) if ((this.destOf(id) - floor) * dir > 0) return true;
-    for (const id of shaft.waiting) {
-      const p = this.people.get(id);
-      if (p && (p.floor - floor) * dir > 0) return true;
-    }
+  private hasRequestBeyond(car: Car, calls: Calls, floor: number, dir: number): boolean {
+    for (const id of car.riders) if ((this.destOf(id) - floor) * dir > 0) return true;
+    for (const f of calls.up) if ((f - floor) * dir > 0) return true;
+    for (const f of calls.down) if ((f - floor) * dir > 0) return true;
     return false;
   }
 
   /** First floor from `start` (inclusive) in direction `dir` where the car should stop. */
-  private scan(shaft: Shaft, start: number, dir: -1 | 1): number | null {
-    const car = shaft.car;
+  private scan(shaft: Shaft, car: Car, calls: Calls, start: number, dir: -1 | 1): number | null {
     const hasRoom = car.riders.length < liftStats(shaft).capacity;
+    const drops = new Set(car.riders.map((id) => this.destOf(id)));
     for (let f = start; f >= shaft.bottom && f <= shaft.top; f += dir) {
-      if (car.riders.some((id) => this.destOf(id) === f)) return f;
-      const calls = this.callsAt(shaft, f);
-      if (hasRoom && (dir > 0 ? calls.up : calls.down)) return f;
-      if (hasRoom && (calls.up || calls.down) && !this.hasRequestBeyond(shaft, f, dir)) return f;
+      if (drops.has(f)) return f;
+      if (!hasRoom) continue;
+      if (dir > 0 ? calls.up.has(f) : calls.down.has(f)) return f;
+      if ((calls.up.has(f) || calls.down.has(f)) && !this.hasRequestBeyond(car, calls, f, dir)) return f;
     }
     return null;
   }
 
-  private stepCar(shaft: Shaft, dt: number): void {
-    const car = shaft.car;
+  private stepCar(shaft: Shaft, car: Car, dt: number): void {
     if (car.state === 'doors') {
       car.timer -= dt;
       if (car.timer > 0) return;
       car.state = 'idle';
     }
     if (car.state === 'idle') {
-      this.decide(shaft);
+      this.decide(shaft, car);
       if ((car.state as string) !== 'moving') return;
     }
     // Moving: travel, checking every floor we pass.
@@ -1232,51 +1570,72 @@ export class Simulation {
       }
       car.floor = next;
       budget -= dist;
-      const stop = this.scan(shaft, next, dir);
+      const calls = this.callsFor(shaft, car);
+      const stop = this.scan(shaft, car, calls, next, dir);
       if (stop === null) {
-        car.state = 'idle';
-        car.dir = 0;
-      } else if (stop === next) {
-        this.arriveCar(shaft);
+        // Nothing to do this way: keep going home if that was the plan and nobody calls.
+        if (car.homing && next !== shaft.home && !calls.up.size && !calls.down.size) continue;
+        this.park(car);
+      } else {
+        car.homing = false;
+        car.target = stop;
+        if (stop === next) this.arriveCar(shaft, car);
       }
     }
   }
 
+  private park(car: Car): void {
+    car.state = 'idle';
+    car.dir = 0;
+    car.target = null;
+    car.homing = false;
+  }
+
   /** Pick what a standing car does next. */
-  private decide(shaft: Shaft): void {
-    const car = shaft.car;
+  private decide(shaft: Shaft, car: Car): void {
     const cur = Math.round(car.floor);
     car.floor = cur;
-    if (car.riders.length === 0 && shaft.waiting.length === 0) {
+    car.target = null;
+    const calls = this.callsFor(shaft, car);
+    if (car.riders.length === 0 && !calls.up.size && !calls.down.size) {
       car.dir = 0;
+      // Nobody needs this car: go and wait at the chosen floor.
+      const home = shaft.home;
+      if (home !== null && home !== cur && home >= shaft.bottom && home <= shaft.top) {
+        car.dir = home > cur ? 1 : -1;
+        car.homing = true;
+        car.state = 'moving';
+      }
       return;
     }
-    const here = this.callsAt(shaft, cur);
+    const here = { up: calls.up.has(cur), down: calls.down.has(cur) };
     const hereSameWay = car.dir > 0 ? here.up : car.dir < 0 ? here.down : here.up || here.down;
-    const turnHere = (here.up || here.down) && (car.dir === 0 || !this.hasRequestBeyond(shaft, cur, car.dir));
+    const turnHere = (here.up || here.down) && (car.dir === 0 || !this.hasRequestBeyond(car, calls, cur, car.dir));
     if (car.riders.length === 0 && (hereSameWay || turnHere)) {
-      this.arriveCar(shaft);
+      this.arriveCar(shaft, car);
       return;
     }
-    let dir: -1 | 1 = car.dir !== 0 ? (car.dir as -1 | 1) : this.hasRequestBeyond(shaft, cur, 1) ? 1 : -1;
-    let target = this.scan(shaft, cur + dir, dir);
+    let dir: -1 | 1 = car.dir !== 0 ? (car.dir as -1 | 1) : this.hasRequestBeyond(car, calls, cur, 1) ? 1 : -1;
+    let target = this.scan(shaft, car, calls, cur + dir, dir);
     if (target === null) {
       dir = -dir as -1 | 1;
-      target = this.scan(shaft, cur + dir, dir);
+      target = this.scan(shaft, car, calls, cur + dir, dir);
     }
     if (target === null) {
       car.dir = 0;
       return;
     }
     car.dir = dir;
+    car.target = target;
     car.state = 'moving';
   }
 
   /** Car has stopped at a floor: let people out and in. */
-  private arriveCar(shaft: Shaft): void {
-    const car = shaft.car;
+  private arriveCar(shaft: Shaft, car: Car): void {
     const floor = Math.round(car.floor);
     car.floor = floor;
+    car.target = null;
+    car.homing = false;
     const spec = liftStats(shaft);
 
     for (const id of [...car.riders]) {
@@ -1291,8 +1650,9 @@ export class Simulation {
 
     // Which way are we going from here?
     let dir = car.dir;
-    if (car.riders.length === 0 && (dir === 0 || !this.hasRequestBeyond(shaft, floor, dir))) {
-      const calls = this.callsAt(shaft, floor);
+    const all = this.callsFor(shaft, car);
+    if (car.riders.length === 0 && (dir === 0 || !this.hasRequestBeyond(car, all, floor, dir))) {
+      const calls = { up: all.up.has(floor), down: all.down.has(floor) };
       if (dir !== 0 && (dir > 0 ? calls.up : calls.down)) {
         // keep direction
       } else if (calls.up || calls.down) {
@@ -1314,8 +1674,9 @@ export class Simulation {
       p.state = 'riding';
       const waited = this.minutes - p.waitStart;
       const m = BALANCE.mood;
+      this.noteWait(shaft, p, waited);
       if (waited <= m.okWaitMinutes) this.adjustMood(p.moodRoom, m.goodTripBonus);
-      else if (waited >= m.badWaitMinutes) this.adjustMood(p.moodRoom, -m.badTripPenalty);
+      else if (waited >= m.badWaitMinutes) this.adjustMood(p.moodRoom, -m.badTripPenalty, 'wait');
     }
 
     car.dir = dir;

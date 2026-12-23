@@ -2,7 +2,7 @@
 <html lang="nl">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
     <title>SimNext</title>
     <link rel="stylesheet" href="/src/ui/style.css" />
   </head>
@@ -19,6 +19,7 @@
       <div class="stat clickable" id="money-stat" title="Klik voor het geldoverzicht"><span class="label">Geld · <span id="daily" title="Huur min kosten die vannacht binnenkomen"></span></span><span id="money"></span></div>
       <div class="stat"><span class="label" id="date"></span><span id="clock"></span></div>
       <div class="stat"><span class="label">Mensen</span><span id="population"></span></div>
+      <div class="stat" title="Gemiddelde tevredenheid van je huurders"><span class="label">Tevreden</span><span id="mood"></span></div>
       <div id="events"></div>
       <div class="spacer"></div>
       <div id="speed"></div>
@@ -38,6 +39,15 @@
     <aside id="goals">
       <div class="goals-head">🎯 Doelen <span id="goal-count"></span></div>
       <div id="goal-list"></div>
+    </aside>
+
+    <div id="request" hidden><div id="request-body"></div></div>
+
+    <aside id="inspector" hidden>
+      <button id="insp-close" title="Sluiten">✕</button>
+      <h3 id="insp-title"></h3>
+      <div id="insp-live"></div>
+      <div id="insp-actions"></div>
     </aside>
 
     <div id="messages"></div>
@@ -67,6 +77,40 @@
       </div>
     </div>
 
+    <div id="gameover" class="overlay" hidden>
+      <div class="panel small">
+        <h2>🏦 De bank neemt je toren over</h2>
+        <p id="over-text"></p>
+        <div class="row">
+          <button id="over-new">Nieuw spel</button>
+          <button id="over-rescue" class="primary">Ga door met hulp</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="won" class="overlay" hidden>
+      <div class="panel small">
+        <h2>🏆 Beste toren van de wereld!</h2>
+        <p>De jury is het eens: hier wil iedereen wonen en werken.</p>
+        <table id="won-stats"></table>
+        <div class="row">
+          <button id="won-new">Nieuw spel</button>
+          <button id="won-on" class="primary">Verder bouwen</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="ask" class="overlay" hidden>
+      <div class="panel small">
+        <h2 id="ask-title"></h2>
+        <p id="ask-text"></p>
+        <div class="row">
+          <button id="ask-no">Annuleren</button>
+          <button id="ask-yes" class="primary">Ja</button>
+        </div>
+      </div>
+    </div>
+
     <div id="finance" class="overlay" hidden>
       <div class="panel">
         <h2>📊 Geldoverzicht</h2>
@@ -78,28 +122,33 @@
     <div id="help" class="overlay" hidden>
       <div class="panel">
         <h2>Welkom bij SimNext</h2>
-        <p>Bouw een toren, laat hem groeien van nieuwbouw tot wereldtoren, en houd iedereen tevreden.</p>
+        <p>Bouw een toren die iedereen wil huren. Linksboven zie je steeds je volgende stap.</p>
         <ol>
-          <li><b>🚪 Lobby</b>: sleep over de begane grond. Hier komt iedereen binnen.</li>
-          <li><b>🛗 Lift</b>: sleep vanaf de lobby omhoog. Een <b>🪜 trap</b> is goedkoop voor één verdieping.</li>
-          <li><b>💼 Kantoren</b> en <b>🏠 appartementen</b> betalen elke nacht huur. Een rood bordje betekent <i>te huur</i>.</li>
-          <li>Meer mensen geven <b>sterren</b>. Bij ★★ komen <b>🛍️ winkels</b> en <b>🍽️ restaurants</b> erbij, bij ★★★ <b>🛏️ hotelkamers</b>, bij ★★★★ de <b>⚡ expreslift</b>.</li>
-          <li>Winkels en restaurants trekken bezoekers van buiten. Kantoormensen gaan graag lunchen.</li>
-          <li>Het lampje in elke ruimte toont de tevredenheid. Lang wachten op de lift maakt mensen boos, en bij rood vertrekken ze.</li>
-          <li><b>Kelders</b>: bouw onder de lobby met 🧱 Verdieping. Bij ★★★ kun je er een <b>🚇 metrostation</b> neerzetten: veel bezoekers en een extra ingang.</li>
-          <li><b>Sterren vragen meer dan mensen</b>: voor ★★★ een <b>🛡️ beveiligingspost</b>, voor ★★★★ een tevreden VIP, voor ★★★★★ een metrostation. Beveiliging helpt ook tegen brand.</li>
-          <li><b>Gebeurtenissen</b>: een VIP die je toren keurt, een zakenbeurs, een stroomstoring, of brand. <b>Klik op vuur</b> om de brandweer te bellen!</li>
-          <li><b>Prijs kiezen</b>: klik met 🔍 Bekijken op een kantoor, appartement of hotelkamer om de prijs te wisselen (laag, normaal, hoog). Laag vult sneller en maakt huurders blij, hoog levert meer op maar huurders worden ontevreden.</li>
-          <li><b>🛗 Lift opwaarderen</b>: klik met 🔍 Bekijken op een lift. Elke stap maakt hem sneller en groter (twee keer mogelijk).</li>
-          <li><b>🅿️ Parkeergarage</b> (kelder): huurders betalen per plek en komen sneller. Vanaf ★★★ worden ze ontevreden als er te weinig plekken zijn.</li>
-          <li><b>🎯 Doelen</b> linksboven geven je steeds iets om naartoe te werken, met een geldbeloning.</li>
-          <li><b>🧹 Schoonmaak</b>: na vertrek moet een hotelkamer schoon voordat er een nieuwe gast in kan.</li>
-          <li>Hoe hoger een kantoor of appartement, hoe meer huur. Het spel wordt vanzelf opgeslagen.</li>
+          <li>Sleep een <b>🚪 lobby</b> over de begane grond en trek een <b>🛗 lift</b> omhoog.</li>
+          <li>Zet er <b>💼 kantoren</b> en <b>🏠 appartementen</b> naast. Ze betalen elke nacht huur.</li>
+          <li><b>Klik met 🔍 Bekijken</b> op een ruimte of lift om te zien wat er speelt en iets in te stellen.</li>
+          <li>Let op de <b>rijen bij de lift</b>. Wie lang wacht, wordt boos en vertrekt.</li>
+          <li>Meer mensen geven <b>sterren</b>, en sterren spelen nieuwe dingen vrij.</li>
         </ol>
-        <p class="keys">
-          Rondkijken: rechtermuisknop slepen, pijltjes/WASD of scrollen. Zoomen: Ctrl + scrollen of + en −. Home: camera terug.<br />
-          Gereedschap: 1 t/m 0, E (expreslift), B (beveiliging), C (schoonmaak), P (parkeren), M (metro), X (slopen). Pauze: spatiebalk. Esc: Bekijken. Muziek, geluid en geldoverzicht: via ☰ (of klik op je geld).
+        <details>
+          <summary>Meer uitleg</summary>
+          <ul>
+            <li><b>Huurders</b> hebben elk twee wensen. Vervul ze, dan betalen ze ook een hoge huur zonder te klagen.</li>
+            <li><b>Lawaai</b>: winkels, restaurants, metro en parkeergarages storen de buren. Appartementen hebben ook last van kantoren.</li>
+            <li><b>Kantoren</b> hebben personeel nodig. Bouw genoeg appartementen, anders komen er weinig nieuwe kantoren bij.</li>
+            <li><b>Borg</b>: een huurder betaalt twee dagen huur vooruit en krijgt die terug bij vertrek. Daarna moet je de ruimte opknappen.</li>
+            <li><b>Liften</b>: koop extra cabines, maak ze sneller, sla verdiepingen over en kies waar lege cabines wachten.</li>
+            <li><b>Bank</b>: klik op je geld om te lenen. Sta je drie nachten rood, dan neemt de bank je toren over.</li>
+            <li><b>Sterren vragen meer dan mensen</b>: ★★★ een 🛡️ beveiligingspost, ★★★★ een tevreden VIP, ★★★★★ een 🚇 metrostation.</li>
+            <li><b>Kelders</b>: bouw met 🧱 Verdieping onder de lobby, voor metro, parkeren en winkels.</li>
+            <li><b>🔥 Brand</b>: klik op het vuur om te blussen.</li>
+            <li><b>Winnen</b>: haal vijf sterren en houd daarna drie dagen op rij de jury tevreden.</li>
+          </ul>
+        </details>
+        <p class="keys mouse">
+          Rondkijken: rechtermuisknop slepen, pijltjes of scrollen. Zoomen: Ctrl + scrollen of + en −. Pauze: spatiebalk. Esc: Bekijken.
         </p>
+        <p class="keys touch">Rondkijken en zoomen: met twee vingers. Bouwen: houd je vinger op de plek, schuif tot het vak goed staat en laat los.</p>
         <button id="help-close" class="primary">Aan de slag</button>
       </div>
     </div>

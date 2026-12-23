@@ -1,23 +1,32 @@
 import { audio } from '../audio/audio';
 import { BALANCE, type RoomKind } from '../config/balance';
 import type { Simulation } from '../game/sim';
-import { liftStats, liftUpgradeCost, type Plan } from '../game/world';
+import { liftStats, type Plan } from '../game/world';
 import { CELL_W, FLOOR_H, type Preview, type Renderer } from '../render/renderer';
 import { TOOL_KEYS, toolStars, type Hud, type Tool } from './hud';
-import { floorName, money, moodLabel, REASONS, RENT_LEVELS, ROOM_NAMES } from './strings';
+import { Inspector } from './inspector';
+import { floorName, money, moodLabel, REASONS, RENT_LEVELS, ROOM_NAMES, tenantName } from './strings';
 
 const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 3;
 const KEY_PAN_SPEED = 800; // screen pixels per second
 const ROOM_TOOLS: Tool[] = ['office', 'apartment', 'shop', 'restaurant', 'hotel', 'security', 'housekeeping', 'parking', 'metro'];
+const DRAG_TOOLS: Tool[] = ['lobby', 'floor', 'elevator', 'express'];
 
-/** Turns mouse and keyboard input into camera moves and build actions. */
+/** Turns mouse, touch and keyboard input into camera moves and build actions. */
 export class Controller {
   tool: Tool = 'inspect';
   preview: Preview | null = null;
   private readonly sim: Simulation;
   private readonly renderer: Renderer;
   private readonly hud: Hud;
+  private readonly inspector: Inspector;
+  /** Fingers on the screen, by pointer id. */
+  private readonly fingers = new Map<number, { x: number; y: number }>();
+  /** Two fingers were used, so ignore the rest of this touch. */
+  private pinching = false;
+  /** A finger is choosing where to build. */
+  private aiming = false;
   private drag: { floor: number; x: number } | null = null;
   private pan: { sx: number; sy: number; cx: number; cy: number } | null = null;
   private mouse: { x: number; y: number } | null = null;
@@ -27,16 +36,20 @@ export class Controller {
     this.renderer = renderer;
     this.sim = sim;
     this.hud = hud;
+    this.inspector = new Inspector(sim, (f, x) => this.describe(f, x), (t, k) => hud.toast(t, k));
     hud.onToolChange = (t) => this.setTool(t);
     this.setTool('inspect');
     this.resetCamera();
 
+    // Without this the browser also sends a click after a tap, which would hit a panel that just opened under the finger.
+    canvas.addEventListener('touchend', (e) => e.cancelable && e.preventDefault(), { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => this.onDown(e));
     window.addEventListener('pointermove', (e) => this.onMove(e));
     window.addEventListener('pointerup', (e) => this.onUp(e));
+    window.addEventListener('pointercancel', (e) => this.onCancel(e));
     canvas.addEventListener('pointerleave', () => {
-      if (!this.drag && !this.pan) {
+      if (!this.drag && !this.pan && !this.aiming) {
         this.mouse = null;
         this.refreshHover();
       }
@@ -59,6 +72,7 @@ export class Controller {
     }
     if (tool !== this.tool) audio.play('click');
     this.tool = tool;
+    if (tool !== 'inspect') this.inspector.close();
     this.drag = null;
     this.hud.setTool(tool);
     this.refreshHover();
@@ -72,7 +86,7 @@ export class Controller {
     const top = Math.max(4, w.topFloor() + 2);
     const depth = -w.bottomFloor();
     const usableH = window.innerHeight - 260;
-    const zoom = Math.max(0.5, Math.min(2, (window.innerWidth * 0.95) / plotW, usableH / ((top + depth) * FLOOR_H)));
+    const zoom = Math.max(MIN_ZOOM, Math.min(2, (window.innerWidth * 0.95) / plotW, usableH / ((top + depth) * FLOOR_H)));
     cam.scale.set(zoom);
     cam.x = (window.innerWidth - plotW * zoom) / 2;
     cam.y = window.innerHeight - 150 - depth * FLOOR_H * zoom;
@@ -88,6 +102,7 @@ export class Controller {
     if (this.keys.has('ArrowUp') || this.keys.has('w')) (cam.y += d), (moved = true);
     if (this.keys.has('ArrowDown') || this.keys.has('s')) (cam.y -= d), (moved = true);
     if (moved) this.clampCamera();
+    this.inspector.update();
     // Room info changes over time, so keep the hover fresh.
     if (moved || (this.mouse && this.tool === 'inspect')) this.refreshHover();
   }
@@ -123,6 +138,17 @@ export class Controller {
   }
 
   private onDown(e: PointerEvent): void {
+    if (e.pointerType === 'touch') {
+      this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.fingers.size > 1) {
+        // A second finger means looking around, not building.
+        this.pinching = true;
+        this.drag = null;
+        this.pan = null;
+        this.clearTouch();
+        return;
+      }
+    }
     this.mouse = { x: e.clientX, y: e.clientY };
     // A left click on a fire always calls the fire brigade.
     if (e.button === 0) {
@@ -142,72 +168,94 @@ export class Controller {
     }
     if (e.button !== 0) return;
     const c = this.cellAt(e.clientX, e.clientY);
-    const w = this.sim.world;
-    switch (this.tool) {
-      case 'lobby':
-      case 'floor':
-      case 'elevator':
-      case 'express':
-        this.drag = c;
-        break;
-      case 'office':
-      case 'apartment':
-      case 'shop':
-      case 'restaurant':
-      case 'hotel':
-      case 'security':
-      case 'housekeeping':
-      case 'parking':
-      case 'metro': {
-        const kind: RoomKind = this.tool;
-        const x0 = w.roomLeft(kind, c.x);
-        const plan = w.planRoom(kind, c.floor, x0);
-        if (plan.ok && w.buildRoom(kind, c.floor, x0)) this.spent(plan.cost);
-        else this.refuse(plan);
-        break;
-      }
-      case 'stairs': {
-        const x0 = w.leftFor(BALANCE.transport.stairs.width, c.x);
-        const plan = w.planStairs(c.floor, x0);
-        if (plan.ok && w.buildStairs(c.floor, x0)) this.spent(plan.cost);
-        else this.refuse(plan);
-        break;
-      }
-      case 'demolish': {
-        const res = w.demolish(c.floor, c.x);
-        if (res.room) this.sim.onRoomRemoved(res.room);
-        if (res.shaft) this.sim.onShaftRemoved(res.shaft);
-        if (res.stairs) this.sim.onStairsRemoved(res.stairs);
-        if (res.ok) audio.play('demolish');
-        else if (res.reason) this.refuse({ ok: false, cost: 0, reason: res.reason });
-        break;
-      }
-    }
+    if (DRAG_TOOLS.includes(this.tool)) this.drag = c;
+    // On a touch screen you first aim with your finger; lifting it builds.
+    else if (e.pointerType === 'touch') this.aiming = true;
+    else this.place(c);
     this.refreshHover();
   }
 
+  /** A click with Bekijken opens the panel of a room or lift; clicking elsewhere closes it. */
   private clickInspect(e: PointerEvent): void {
     const c = this.cellAt(e.clientX, e.clientY);
     const id = this.sim.world.cell(c.floor, c.x)?.occupant;
-    const room = id ? this.sim.world.rooms.get(id) : undefined;
-    if (room && this.sim.cycleRentLevel(room)) {
-      audio.play('click');
-      this.refreshHover();
-      return;
-    }
-    const shaft = id ? this.sim.world.shafts.get(id) : undefined;
-    if (shaft) {
-      const cost = this.sim.upgradeLift(shaft);
-      if (cost !== null) {
-        this.hud.toast(`Lift opgewaardeerd voor ${money(cost)}`);
-        audio.play('build');
-      }
-      else if (liftUpgradeCost(shaft) !== null) this.refuse({ ok: false, cost: 0, reason: 'notEnoughMoney' });
-      this.refreshHover();
+    if (id && (this.sim.world.rooms.has(id) || this.sim.world.shafts.has(id))) this.inspector.open(id);
+    else this.inspector.close();
+    this.refreshHover();
+  }
+
+  /** Build or remove the thing a single click stands for. */
+  private place(c: { floor: number; x: number }): void {
+    const w = this.sim.world;
+    if (this.tool === 'stairs') {
+      const x0 = w.leftFor(BALANCE.transport.stairs.width, c.x);
+      const plan = w.planStairs(c.floor, x0);
+      if (plan.ok && w.buildStairs(c.floor, x0)) this.spent(plan.cost);
+      else this.refuse(plan);
+    } else if (this.tool === 'demolish') this.demolish(c);
+    else if (ROOM_TOOLS.includes(this.tool)) {
+      const kind = this.tool as RoomKind;
+      const x0 = w.roomLeft(kind, c.x);
+      const plan = w.planRoom(kind, c.floor, x0);
+      if (plan.ok && w.buildRoom(kind, c.floor, x0)) this.spent(plan.cost);
+      else this.refuse(plan);
     }
   }
 
+  /** Lifts and rooms with people in them are only removed after a question. */
+  private demolish(c: { floor: number; x: number }): void {
+    const w = this.sim.world;
+    const plan = w.planDemolish(c.floor, c.x);
+    const go = () => {
+      const res = w.demolish(c.floor, c.x);
+      if (res.room) this.sim.onRoomRemoved(res.room);
+      if (res.shaft) this.sim.onShaftRemoved(res.shaft);
+      if (res.stairs) this.sim.onStairsRemoved(res.stairs);
+      if (res.ok) audio.play('demolish');
+      else if (res.reason) this.refuse({ ok: false, cost: 0, reason: res.reason });
+    };
+    const room = plan.target === 'room' ? w.rooms.get(plan.id!) : undefined;
+    if (plan.target === 'shaft') this.hud.ask('Lift slopen?', 'De hele lift verdwijnt. Je krijgt geen geld terug.', go);
+    else if (room?.tenant) this.hud.ask('Huurder uitzetten?', `${tenantName(room.kind, room.tenant.name)} moet eruit en krijgt ${money(room.tenant.deposit)} borg terug.`, go);
+    else go();
+  }
+
+  /** Move and zoom with two fingers. */
+  private pinch(e: PointerEvent): void {
+    const other = [...this.fingers.entries()].find(([id]) => id !== e.pointerId)?.[1];
+    const old = this.fingers.get(e.pointerId);
+    if (!other || !old) return;
+    const cam = this.renderer.camera;
+    cam.x += (e.clientX - old.x) / 2;
+    cam.y += (e.clientY - old.y) / 2;
+    const before = Math.hypot(old.x - other.x, old.y - other.y);
+    const after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+    if (before > 10) this.zoomAt((e.clientX + other.x) / 2, (e.clientY + other.y) / 2, after / before);
+    this.clampCamera();
+  }
+
+  /** Forget the finger position, so no preview or tooltip stays behind. */
+  private clearTouch(): void {
+    this.aiming = false;
+    this.mouse = null;
+    this.refreshHover();
+  }
+
+  private onCancel(e: PointerEvent): void {
+    this.fingers.delete(e.pointerId);
+    if (!this.fingers.size) this.pinching = false;
+    this.drag = null;
+    this.pan = null;
+    this.clearTouch();
+  }
+
   private onMove(e: PointerEvent): void {
+    if (e.pointerType === 'touch') {
+      if (this.pinching) this.pinch(e);
+      if (!this.fingers.has(e.pointerId)) return;
+      this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.pinching) return;
+    }
     this.mouse = { x: e.clientX, y: e.clientY };
     if (this.pan) {
       const cam = this.renderer.camera;
@@ -219,11 +267,23 @@ export class Controller {
   }
 
   private onUp(e: PointerEvent): void {
+    if (e.pointerType !== 'touch') return this.release(e);
+    if (!this.fingers.delete(e.pointerId)) return;
+    if (this.pinching) {
+      if (!this.fingers.size) this.pinching = false;
+      return;
+    }
+    if (this.aiming) this.place(this.cellAt(e.clientX, e.clientY));
+    else this.release(e);
+    this.clearTouch();
+  }
+
+  private release(e: PointerEvent): void {
     if (this.pan) {
       const moved = Math.abs(e.clientX - this.pan.sx) + Math.abs(e.clientY - this.pan.sy);
       this.pan = null;
-      // A plain left click (no drag) with Bekijken changes the price of a room.
-      if (moved < 5 && e.button === 0 && this.tool === 'inspect') this.clickInspect(e);
+      // A plain left click (no drag) with Bekijken opens the panel.
+      if (moved < (e.pointerType === 'touch' ? 12 : 5) && e.button === 0 && this.tool === 'inspect') this.clickInspect(e);
       return;
     }
     if (!this.drag || e.button !== 0) return;
@@ -276,7 +336,10 @@ export class Controller {
     else if (key === ' ') {
       this.hud.togglePause();
       e.preventDefault();
-    } else if (key === 'Escape') this.setTool('inspect');
+    } else if (key === 'Escape') {
+      this.inspector.close();
+      this.setTool('inspect');
+    }
     else if (key === '+' || key === '=') this.zoomAt(window.innerWidth / 2, window.innerHeight / 2, 1.2);
     else if (key === '-') this.zoomAt(window.innerWidth / 2, window.innerHeight / 2, 1 / 1.2);
     else if (key === 'Home') this.resetCamera();
@@ -390,9 +453,9 @@ export class Controller {
       switch (room.kind) {
         case 'office':
         case 'apartment': {
-          const rent = `Huur ${money(sim.rentOf(room))} per dag · prijs ${RENT_LEVELS[room.rentLevel]} (klik om te wijzigen)`;
-          if (!room.rented) return `${name}\nTe huur. Wacht op een huurder als hij bereikbaar is.\n${rent}`;
-          return `${name}\nVerhuurd · ${mood}\n${inside} van ${room.peopleIds.length} mensen binnen\n${rent}`;
+          const rent = `Huur ${money(sim.rentOf(room))} per dag · prijs ${RENT_LEVELS[room.rentLevel]}`;
+          if (!room.rented) return `${name}\n${room.unreachable ? '⚠️ Niet bereikbaar! Verbind hem met een lift of trap.' : 'Te huur'}\n${rent}`;
+          return `${room.tenant ? tenantName(room.kind, room.tenant.name) : name}\n${name} · ${mood}\n${inside} van ${room.peopleIds.length} mensen binnen\n${rent}\nKlik voor wensen en prijs`;
         }
         case 'shop':
         case 'restaurant': {
@@ -416,17 +479,15 @@ export class Controller {
           return `${name}\nTreinen van ${Math.floor(spec.open[0])}:30 tot 24:00\nVandaag verdiend: ${money(room.earnedToday)}\nKosten ${money(spec.upkeepPerDay)} per dag`;
         }
         case 'hotel':
-          return `${name}\n${room.rented ? `Geboekt (${room.peopleIds.length} gast${room.peopleIds.length > 1 ? 'en' : ''})` : room.dirty ? 'Moet eerst schoongemaakt worden' : 'Vrij vannacht'} · ${mood}\n${money(sim.hotelPriceOf(room))} per nacht · prijs ${RENT_LEVELS[room.rentLevel]} (klik om te wijzigen)`;
+          return `${name}\n${room.rented ? `Geboekt (${room.peopleIds.length} gast${room.peopleIds.length > 1 ? 'en' : ''})` : room.dirty ? 'Moet eerst schoongemaakt worden' : 'Vrij vannacht'} · ${mood}\n${money(sim.hotelPriceOf(room))} per nacht · prijs ${RENT_LEVELS[room.rentLevel]}`;
       }
     }
     const shaft = cell.occupant ? w.shafts.get(cell.occupant) : undefined;
     if (shaft) {
       const name = shaft.kind === 'express' ? 'Expreslift' : 'Lift';
       const stats = liftStats(shaft);
-      const up = liftUpgradeCost(shaft);
-      const level = `Niveau ${shaft.level + 1} van ${BALANCE.liftLevels.length}`;
-      const next = up === null ? 'Volledig opgewaardeerd' : `Klik om op te waarderen: sneller en groter (${money(up)})`;
-      return `${name} · ${floorName(shaft.bottom)} t/m ${floorName(shaft.top)}\n${shaft.waiting.length} wachtend · ${shaft.car.riders.length} van ${stats.capacity} in de lift\n${level} · kosten ${money(stats.upkeepPerDay)} per dag\n${next}`;
+      const riders = shaft.cars.reduce((n, c) => n + c.riders.length, 0);
+      return `${name} · ${floorName(shaft.bottom)} t/m ${floorName(shaft.top)}\n${shaft.waiting.length} wachtend · ${riders} onderweg · ${shaft.cars.length} ${shaft.cars.length === 1 ? 'cabine' : 'cabines'}\nKosten ${money(stats.upkeepPerDay)} per dag\nKlik om in te stellen`;
     }
     const stairs = cell.occupant ? w.stairs.get(cell.occupant) : undefined;
     if (stairs) return `Trap · van ${floorName(stairs.floor)} naar ${floorName(stairs.floor + 1)}`;
