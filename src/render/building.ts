@@ -558,6 +558,13 @@ function drawShaft(g: Graphics, s: Shaft): void {
   }
   for (let f = s.bottom; f <= s.top; f++) {
     const surf = floorSurface(f);
+    // No stop here: a closed wall instead of doors.
+    if (s.skip.includes(f)) {
+      g.rect(px, surf, pw, SLAB).fill(C.slab);
+      g.rect(px + pw / 2 - 5, surf - 24, 10, 10).fill(0x7a2f2f);
+      g.rect(px + pw / 2 - 4, surf - 20, 8, 2).fill(0xf4f4f4);
+      continue;
+    }
     // Landing frame and floor number light.
     g.rect(px + 6, surf - 34, pw - 12, 2).fill(0x8d949e);
     g.rect(px, surf, pw, SLAB).fill(C.slab);

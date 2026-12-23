@@ -1,4 +1,4 @@
-import { BALANCE, type RoomKind, type ShaftKind } from '../config/balance';
+import { BALANCE, type RoomKind, type ShaftKind, type Wish } from '../config/balance';
 
 export type { RoomKind, ShaftKind };
 
@@ -33,6 +33,29 @@ export interface Room {
   rentLevel: number;
   /** Hotel rooms: needs cleaning before the next guest. */
   dirty: boolean;
+  /** Who rents this office or apartment. */
+  tenant?: Tenant;
+  /** Vacant offices, apartments and hotel rooms: nobody can get here from the street. */
+  unreachable?: boolean;
+}
+
+/** Why a tenant's mood went down. */
+export type Gripe = Wish | 'wait' | 'noRoute' | 'price' | 'refused' | 'fire' | 'neighbours';
+
+export interface Tenant {
+  /** Index into the name lists of the UI. */
+  name: number;
+  wishes: Wish[];
+  /** Deposit to give back when they leave. */
+  deposit: number;
+  /** Day they moved in. */
+  since: number;
+  /** Average wait for a lift in minutes, or null before the first ride. */
+  wait: number | null;
+  /** Mood lost per cause, fading over the days. */
+  gripes: Partial<Record<Gripe, number>>;
+  /** Already complained since they were last content. */
+  complained: boolean;
 }
 
 export interface Car {
@@ -43,6 +66,14 @@ export interface Car {
   /** Time left with doors open, in game minutes. */
   timer: number;
   riders: number[];
+  /** Floor the car is heading for to pick up or drop off, or null. */
+  target: number | null;
+  /** Empty and on its way back to the waiting floor. */
+  homing: boolean;
+}
+
+export function newCar(floor: number): Car {
+  return { floor, dir: 0, state: 'idle', timer: 0, riders: [], target: null, homing: false };
 }
 
 export interface Shaft {
@@ -52,11 +83,23 @@ export interface Shaft {
   width: number;
   bottom: number;
   top: number;
-  car: Car;
+  cars: Car[];
   /** People waiting for this elevator. */
   waiting: number[];
   /** Upgrade level, index into BALANCE.liftLevels. */
   level: number;
+  /** Floors where this lift does not stop. */
+  skip: number[];
+  /** Floor where empty cars wait, or null to stay where they are. */
+  home: number | null;
+  /** Average wait in minutes (recent rides), or null before the first ride. */
+  wait: number | null;
+}
+
+/** Price of one more car, or null when the shaft is full. */
+export function extraCarCost(s: Shaft): number | null {
+  if (s.cars.length >= BALANCE.cars.max) return null;
+  return Math.round((BALANCE.transport[s.kind].baseCost * BALANCE.cars.costShare) / 1000) * 1000;
 }
 
 /** Speed, capacity, door time and upkeep of a shaft, including its upgrades. */
@@ -67,7 +110,7 @@ export function liftStats(s: Shaft) {
     speed: spec.speed * lv.speed,
     capacity: Math.round(spec.capacity * lv.capacity),
     doorMinutes: spec.doorMinutes,
-    upkeepPerDay: Math.round(spec.upkeepPerDay * lv.upkeep),
+    upkeepPerDay: Math.round(spec.upkeepPerDay * lv.upkeep * s.cars.length),
   };
 }
 
@@ -215,6 +258,13 @@ export class World {
     }
     for (const s of d.shafts) {
       s.level ??= 0;
+      s.skip ??= [];
+      s.home ??= null;
+      s.wait ??= null;
+      // Older saves have a single car per shaft.
+      const old = s as Shaft & { car?: Car };
+      if (!s.cars) s.cars = [{ ...newCar(s.bottom), ...old.car }];
+      delete old.car;
       w.shafts.set(s.id, s);
       for (let f = s.bottom; f <= s.top; f++) for (let x = s.x; x < s.x + s.width; x++) w.cells[f][x].occupant = s.id;
     }
@@ -335,6 +385,25 @@ export class World {
     return this.leftFor(BALANCE.rooms[kind].width, centerX);
   }
 
+  /** Building high up costs a bit more. */
+  roomCost(kind: RoomKind, floor: number): number {
+    return Math.round((BALANCE.rooms[kind].cost * (1 + BALANCE.buildCostPerFloor * Math.max(0, floor - 1))) / 100) * 100;
+  }
+
+  /** Turn a lift stop on or off. A lift keeps at least two stops. Returns false when refused. */
+  toggleStop(shaft: Shaft, floor: number): boolean {
+    if (floor < shaft.bottom || floor > shaft.top) return false;
+    if (shaft.skip.includes(floor)) shaft.skip = shaft.skip.filter((f) => f !== floor);
+    else {
+      const stops = shaft.top - shaft.bottom + 1 - shaft.skip.length;
+      if (stops <= 2) return false;
+      shaft.skip = [...shaft.skip, floor];
+      if (shaft.home === floor) shaft.home = null;
+    }
+    this.version++;
+    return true;
+  }
+
   planRoom(kind: RoomKind, floor: number, x0: number): Plan {
     const spec = BALANCE.rooms[kind];
     if (floor === 0 && !spec.ground) return { ok: false, cost: 0, reason: 'groundIsLobby' };
@@ -344,7 +413,7 @@ export class World {
     if (blocked) return { ok: false, cost: 0, reason: blocked };
     const base = this.planBase(floor, x0, spec.width);
     if (!base.ok) return base;
-    return this.withMoneyCheck({ ok: true, cost: base.cost + spec.cost });
+    return this.withMoneyCheck({ ok: true, cost: base.cost + this.roomCost(kind, floor) });
   }
 
   buildRoom(kind: RoomKind, floor: number, x0: number): Room | null {
@@ -463,9 +532,12 @@ export class World {
         width: w,
         bottom: plan.bottom,
         top: plan.top,
-        car: { floor: plan.bottom, dir: 0, state: 'idle', timer: 0, riders: [] },
+        cars: [newCar(plan.bottom)],
         waiting: [],
         level: 0,
+        skip: [],
+        home: null,
+        wait: null,
       };
       this.shafts.set(shaft.id, shaft);
     }

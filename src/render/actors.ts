@@ -29,6 +29,9 @@ interface FloatText {
 }
 
 const SIGN_STYLE = { fontFamily: 'system-ui, sans-serif', fontSize: 7, fontWeight: '700' as const, fill: 0xffffff, letterSpacing: 0.5 };
+/** At most this many people are drawn per queue; the badge shows the full number. */
+const MAX_QUEUE = 14;
+const QUEUE_STYLE = { fontFamily: 'system-ui, sans-serif', fontSize: 9, fontWeight: '800' as const, fill: 0xffffff };
 const MONEY_STYLE = {
   fontFamily: 'system-ui, sans-serif',
   fontSize: 11,
@@ -79,6 +82,8 @@ export class Actors {
   private readonly signs = new Map<number, Text>();
   private readonly floats: FloatText[] = [];
   private readonly cars: StreetCar[] = [];
+  private readonly queues: { x: number; floor: number; n: number; longest: number }[] = [];
+  private readonly queueTexts: Text[] = [];
   private time = 0;
 
   constructor(sim: Simulation) {
@@ -186,21 +191,24 @@ export class Actors {
 
       // Signs.
       let sign: string | null = null;
-      if ((room.kind === 'office' || room.kind === 'apartment') && !room.rented) sign = 'TE HUUR';
+      if ((room.kind === 'office' || room.kind === 'apartment') && !room.rented) sign = room.unreachable ? 'GEEN ROUTE' : 'TE HUUR';
+      else if (room.kind === 'hotel' && room.unreachable) sign = 'GEEN ROUTE';
       else if (room.kind === 'hotel' && room.dirty) sign = 'SCHOONMAKEN';
       else if (venue && !open) sign = 'GESLOTEN';
       else if (venue && room.visitors >= BALANCE.rooms[room.kind as 'shop' | 'restaurant'].capacity) sign = 'VOL';
       if (sign) {
         const sw = sign.length * 5 + 8;
-        g.roundRect(px + pw / 2 - sw / 2, y + 12, sw, 11, 2).fill(sign === 'TE HUUR' ? 0xd23c3c : sign === 'SCHOONMAKEN' ? 0x2e86c1 : sign === 'VOL' ? 0xe08a1e : 0x4a505a);
+        g.roundRect(px + pw / 2 - sw / 2, y + 12, sw, 11, 2).fill(sign === 'TE HUUR' ? 0xd23c3c : sign === 'GEEN ROUTE' ? 0x7a1fa2 : sign === 'SCHOONMAKEN' ? 0x2e86c1 : sign === 'VOL' ? 0xe08a1e : 0x4a505a);
       }
       this.signFor(room, sign);
     }
 
+    const queue = this.queuePlaces();
     // People out and about.
     for (const p of sim.people.values()) {
       if (p.state === 'walking' || p.state === 'waiting') {
-        const x = p.x * CELL_W;
+        const x = queue.get(p.id) ?? p.x * CELL_W;
+        if (Number.isNaN(x)) continue; // too far back in the queue to draw
         const feet = floorSurface(p.floor);
         if (!inView(x - 10, feet - 20, 20, 20)) continue;
         const phase = p.x * 2.4;
@@ -218,8 +226,7 @@ export class Actors {
     }
 
     // Elevator cars.
-    for (const s of w.shafts.values()) {
-      const car = s.car;
+    for (const s of w.shafts.values()) for (const car of s.cars) {
       const px = s.x * CELL_W + 5;
       const cw = s.width * CELL_W - 10;
       const ch = FLOOR_H - SLAB - 6;
@@ -259,8 +266,58 @@ export class Actors {
       }
     }
 
+    this.drawQueues(g, inView);
     this.drawStreet(g, view, dark, lamps, realSeconds);
     this.drawFloats(realSeconds);
+  }
+
+  /** Where everyone waiting for a lift stands: in a row next to the shaft. NaN means not drawn. */
+  private queuePlaces(): Map<number, number> {
+    const out = new Map<number, number>();
+    const w = this.sim.world;
+    this.queues.length = 0;
+    for (const s of w.shafts.values()) {
+      const perFloor = new Map<number, { n: number; longest: number }>();
+      for (const id of s.waiting) {
+        const p = this.sim.people.get(id);
+        if (!p) continue;
+        const q = perFloor.get(p.floor) ?? { n: 0, longest: 0 };
+        // Stand on the left of the shaft if there is floor, otherwise on the right.
+        const left = w.hasBase(p.floor, s.x - 1);
+        const x = left ? s.x * CELL_W - 5 - q.n * 6 : (s.x + s.width) * CELL_W + 5 + q.n * 6;
+        out.set(id, q.n < MAX_QUEUE ? x : NaN);
+        q.n++;
+        q.longest = Math.max(q.longest, this.sim.minutes - p.waitStart);
+        perFloor.set(p.floor, q);
+      }
+      for (const [floor, q] of perFloor) if (q.n >= 3) this.queues.push({ x: (s.x + s.width / 2) * CELL_W, floor, ...q });
+    }
+    return out;
+  }
+
+  /** A numbered badge per queue: green, orange or red by the longest wait. */
+  private drawQueues(g: Graphics, inView: (x: number, y: number, w: number, h: number) => boolean): void {
+    let used = 0;
+    for (const q of this.queues) {
+      const y = floorTop(q.floor) + 8;
+      if (!inView(q.x - 14, y - 7, 28, 14)) continue;
+      const m = BALANCE.mood;
+      const color = q.longest >= m.badWaitMinutes ? 0xe0392b : q.longest > m.okWaitMinutes ? 0xe08a1e : 0x2f9e50;
+      g.roundRect(q.x - 13, y - 6.5, 26, 13, 6).fill(color).stroke({ width: 1, color: 0xffffff, alpha: 0.8 });
+      let t = this.queueTexts[used];
+      if (!t) {
+        t = new Text({ text: '', style: QUEUE_STYLE, resolution: 4 });
+        t.anchor.set(0.5, 0.5);
+        this.fx.addChild(t);
+        this.queueTexts.push(t);
+      }
+      used++;
+      const label = String(q.n);
+      if (t.text !== label) t.text = label;
+      t.position.set(q.x, y);
+      t.visible = true;
+    }
+    for (let i = used; i < this.queueTexts.length; i++) this.queueTexts[i].visible = false;
   }
 
   private drawInside(g: Graphics, room: Room, people: Person[]): void {

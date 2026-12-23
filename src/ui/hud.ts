@@ -2,7 +2,7 @@ import { BALANCE, GOALS } from '../config/balance';
 import { audio } from '../audio/audio';
 import type { GameMessage, Simulation } from '../game/sim';
 import { liftStats } from '../game/world';
-import { EVENT_CHIPS, GOAL_TEXTS, STAR_NEEDS, STAR_TITLES, STAR_UNLOCKS, TOOL_HINTS, TOOL_ICONS, TOOL_NAMES, WEEKDAYS, clock, money } from './strings';
+import { floorName, REQUEST_TEXTS, tenantName, EVENT_CHIPS, GOAL_TEXTS, STAR_NEEDS, STAR_TITLES, STAR_UNLOCKS, TOOL_HINTS, TOOL_ICONS, TOOL_NAMES, WEEKDAYS, clock, money } from './strings';
 
 export type Tool = keyof typeof TOOL_NAMES;
 
@@ -178,6 +178,38 @@ export class Hud {
     $('confirm-no').addEventListener('click', () => this.closeDialog($('confirm')));
     $('confirm-yes').addEventListener('click', () => this.onNewGame());
 
+    // Bank buttons live inside the money overview.
+    $('finance-body').addEventListener('click', (e) => {
+      const action = (e.target as HTMLElement).closest('button')?.dataset.bank;
+      if (!action) return;
+      const ok = action === 'borrow' ? sim.borrow() : sim.repay();
+      audio.play(ok ? 'click' : 'error');
+      this.renderFinance();
+    });
+
+    // Questions from tenants.
+    $('request').addEventListener('click', (e) => {
+      const answer = (e.target as HTMLElement).closest('button')?.dataset.answer;
+      if (!answer) return;
+      if (sim.answerRequest(answer === 'yes')) audio.play('click');
+      else {
+        this.toast('Niet genoeg geld', 'bad');
+        audio.play('error');
+      }
+    });
+
+    // The end: broke or won.
+    $('over-new').addEventListener('click', () => this.onNewGame());
+    $('over-rescue').addEventListener('click', () => {
+      if (sim.rescue()) this.closeDialog($('gameover'));
+    });
+    $('won-new').addEventListener('click', () => this.onNewGame());
+    $('won-on').addEventListener('click', () => this.closeDialog($('won')));
+    this.wonShown = sim.wonOnDay > 0;
+
+    // On a phone the goals are folded up until you tap them.
+    $('goals').addEventListener('click', () => $('goals').classList.toggle('open'));
+
     // Money overview, also opened by clicking the money in the top bar.
     $('money-stat').addEventListener('click', () => this.openFinance());
     $('finance-close').addEventListener('click', () => this.closeDialog($('finance')));
@@ -223,6 +255,28 @@ export class Hud {
   /** The goals panel on the left: what to do next, with progress and reward. */
   private updateGoals(): void {
     const sim = this.sim;
+    const first = this.firstStep();
+    for (const [t, b] of this.toolButtons) b.classList.toggle('guide', first?.tool === t);
+    if (first) {
+      setText('goal-list', `<div class="goal first">👉 ${first.text}</div>`, true);
+      setText('goal-count', 'Eerste stap');
+      return;
+    }
+    if (sim.stars === 5 && !sim.wonOnDay) {
+      const c = sim.finaleChecks;
+      const line = (ok: boolean, text: string) => `<div class="goal">${ok ? '✅' : '❌'} ${text}</div>`;
+      const f = BALANCE.finale;
+      setText(
+        'goal-list',
+        `<div class="goal first">🏆 Laatste proef: ${sim.finaleDays} van ${f.days} goede dagen</div>` +
+          line(c.mood, `Tevredenheid minstens ${f.mood} (nu ${Math.round(sim.averageMood ?? 0)})`) +
+          line(c.wait, `Gemiddeld wachten hoogstens ${f.waitMinutes} min (nu ${sim.averageWait.toFixed(1).replace('.', ',')})`) +
+          line(c.debt, 'Geen schuld en niet rood'),
+        true,
+      );
+      setText('goal-count', '');
+      return;
+    }
     const goals = sim.activeGoals;
     const html = goals.length
       ? goals
@@ -238,7 +292,75 @@ export class Hud {
     setText('goal-count', `${sim.goalsDone.size} / ${GOALS.length}`);
   }
 
+  private wonShown = false;
+
+  /** Show the end screens when the game is lost or won. */
+  private updateEnd(): void {
+    const sim = this.sim;
+    if (sim.bankrupt && $('gameover').hidden) {
+      $('over-rescue').hidden = sim.rescued;
+      $('over-text').textContent = sim.rescued
+        ? 'Je stond weer drie nachten rood. Deze keer is het echt voorbij.'
+        : `Je stond drie nachten rood. De bank wil je één keer helpen: je schuld is weg en je krijgt ${money(BALANCE.bank.rescueMoney)}.`;
+      this.openDialog($('gameover'));
+    }
+    if (sim.wonOnDay && !this.wonShown) {
+      this.wonShown = true;
+      $('won-stats').innerHTML = [
+        ['Gewonnen op', `dag ${sim.wonOnDay}`],
+        ['Mensen in de toren', sim.population.toLocaleString('nl-NL')],
+        ['Hoogte', `${sim.world.topFloor()} verdiepingen`],
+        ['Tevredenheid', `${Math.round(sim.averageMood ?? 0)} van 100`],
+        ['Liftritten', sim.served.toLocaleString('nl-NL')],
+        ['Geld', money(sim.world.money)],
+        ['Doelen', `${sim.goalsDone.size} van ${GOALS.length}`],
+      ]
+        .map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`)
+        .join('');
+      this.openDialog($('won'));
+    }
+  }
+
+  private updateRequest(): void {
+    const q = this.sim.request;
+    const room = q ? this.sim.world.rooms.get(q.roomId) : undefined;
+    $('request').hidden = !q || !room;
+    if (!q || !room) return;
+    const t = REQUEST_TEXTS[q.kind];
+    setText(
+      'request-body',
+      `<div class="who">💬 ${tenantName(room.kind, room.tenant?.name ?? 0)} <span>${floorName(room.floor)}</span></div><p>${t.ask}</p><div class="row"><button data-answer="no">${t.no}</button><button data-answer="yes" class="primary">${t.yes}</button></div>`,
+      true,
+    );
+  }
+
+  /** The very first steps, worked out from what is still missing. */
+  private firstStep(): { text: string; tool: Tool } | null {
+    const w = this.sim.world;
+    if (!w.cells[0].some((c) => c.base === 'lobby')) return { text: 'Kies 🚪 Lobby en sleep over de begane grond.', tool: 'lobby' };
+    if (!w.shafts.size && !w.stairs.size) return { text: 'Kies 🛗 Lift en sleep vanaf de lobby omhoog.', tool: 'elevator' };
+    if (![...w.rooms.values()].some((r) => r.kind === 'office' || r.kind === 'apartment')) return { text: 'Zet een 💼 Kantoor naast de lift, op verdieping 1.', tool: 'office' };
+    return null;
+  }
+
+  /** Ask before doing something that can't be undone. */
+  ask(title: string, text: string, onYes: () => void): void {
+    $('ask-title').textContent = title;
+    $('ask-text').textContent = text;
+    $('ask-yes').onclick = () => {
+      this.closeDialog($('ask'));
+      onYes();
+    };
+    $('ask-no').onclick = () => this.closeDialog($('ask'));
+    this.openDialog($('ask'));
+  }
+
   openFinance(): void {
+    this.renderFinance();
+    this.openDialog($('finance'));
+  }
+
+  private renderFinance(): void {
     const sim = this.sim;
     const days = sim.history.slice(-7).reverse();
     const row = (cells: string[], cls = '') => `<tr class="${cls}">${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
@@ -262,14 +384,26 @@ export class Hud {
     if (lifts) kinds.push(row(['🛗 Liften', '', money(-lifts)]));
     const park = sim.parking;
     if (park.have || park.want) kinds.push(row([`🅿️ Parkeerplekken (${park.used} van ${park.have}, gewenst ${park.want})`, park.used ? money(park.used * BALANCE.rooms.parking.feePerSpace) : '', '']));
+    const taxPercent = Math.round(sim.taxRate * 100);
+    let homeRent = 0;
+    for (const e of byKind.values()) homeRent += e.rent;
+    if (taxPercent) kinds.push(row([`🏛️ Stadsbelasting over huur (${taxPercent}%, ook over verkoop)`, '', money(-homeRent * sim.taxRate)]));
+    if (sim.loan) kinds.push(row(['🏦 Rente', '', money(-sim.interest)]));
+    let deposits = 0;
+    for (const r of sim.world.rooms.values()) deposits += r.tenant?.deposit ?? 0;
+    const step = BALANCE.bank.step;
+    const canBorrow = sim.loan + step <= sim.loanLimit;
+    const canRepay = sim.loan > 0 && sim.world.money >= Math.min(step, sim.loan);
     $('finance-body').innerHTML =
-      `<p>Vannacht verwacht: ${signed(sim.dailyBalance)} (huur min vaste kosten, zonder verkoop).</p>` +
+      `<h3>🏦 Bank</h3><p>Schuld ${money(sim.loan)} van maximaal ${money(sim.loanLimit)}. Rente: ${BALANCE.bank.interestPerDay * 100}% per dag. Sta je ${BALANCE.bank.redNights} nachten rood, dan neemt de bank je toren over.</p>` +
+      `<div class="row left"><button data-bank="borrow" ${canBorrow ? '' : 'disabled'}>Leen ${money(step)}</button><button data-bank="repay" ${canRepay ? '' : 'disabled'}>Los ${money(Math.min(step, sim.loan || step))} af</button></div>` +
+      `<p class="keys">Borg van huurders: ${money(deposits)}. Die gaat terug als ze vertrekken.</p>` +
+      `<p>Vannacht verwacht: ${signed(sim.dailyBalance)} (huur min kosten, zonder verkoop).</p>` +
       `<h3>Laatste dagen</h3>` +
       (rows.length
         ? `<table><tr><th></th><th>Huur</th><th>Verkoop</th><th>Kosten</th><th>Netto</th></tr>${rows.join('')}</table>`
         : '<p class="keys">Na de eerste nacht zie je hier je inkomsten per dag.</p>') +
       `<h3>Per soort, per dag</h3><table><tr><th></th><th>Huur</th><th>Kosten</th></tr>${kinds.join('')}</table>`;
-    this.openDialog($('finance'));
   }
 
   openHelp(): void {
@@ -377,6 +511,11 @@ export class Hud {
     setText('clock', `${h >= 6.5 && h < 20 ? '☀️' : '🌙'} ${clock(h)}`);
     const pop = sim.population;
     setText('population', pop.toLocaleString('nl-NL'));
+
+    const mood = sim.averageMood;
+    setText('mood', mood === null ? '–' : `${mood >= 65 ? '😊' : mood >= 45 ? '😐' : '😠'} ${Math.round(mood)}`);
+    this.updateRequest();
+    this.updateEnd();
 
     // Star rating and progress to the next star.
     setText('stars', [1, 2, 3, 4, 5].map((i) => (i <= sim.stars ? '★' : '<span class="off">★</span>')).join(''), true);

@@ -5,7 +5,7 @@
 
 export const BALANCE = {
   /** Money the player starts with. */
-  startMoney: 250_000,
+  startMoney: 200_000,
 
   /** Size of the building plot. */
   grid: {
@@ -34,6 +34,8 @@ export const BALANCE = {
   basementCostPerCell: 600,
   /** Office and apartment rent goes up this much per floor above the ground (0.02 = 2%). */
   rentBonusPerFloor: 0.02,
+  /** Rooms cost this much more to build per floor above the first. */
+  buildCostPerFloor: 0.02,
 
   /**
    * Room types. `stars` is the tower rating needed to unlock the room.
@@ -43,7 +45,7 @@ export const BALANCE = {
   rooms: {
     office: {
       width: 9,
-      cost: 40_000,
+      cost: 28_000,
       stars: 1,
       ground: false,
       basement: false,
@@ -55,12 +57,12 @@ export const BALANCE = {
     },
     apartment: {
       width: 12,
-      cost: 55_000,
+      cost: 32_000,
       stars: 1,
       ground: false,
       basement: false,
       basementOnly: false,
-      rentPerDay: 4_000,
+      rentPerDay: 4_500,
       people: 3,
     },
     shop: {
@@ -215,6 +217,13 @@ export const BALANCE = {
     { speed: 1.9, capacity: 2, upkeep: 2, cost: 1.6 },
   ],
 
+  /** Extra cars in one shaft. */
+  cars: {
+    max: 4,
+    /** Price of an extra car, as a share of the shaft's base cost. */
+    costShare: 0.9,
+  },
+
   people: {
     /** Walking speed in cells per game minute. */
     walkCellsPerMinute: 18,
@@ -247,8 +256,8 @@ export const BALANCE = {
     okWaitMinutes: 4,
     /** Waiting longer than this is bad. */
     badWaitMinutes: 12,
-    goodTripBonus: 1,
-    badTripPenalty: 6,
+    goodTripBonus: 0.3,
+    badTripPenalty: 4,
     /** Penalty when someone cannot reach their goal at all. */
     noRoutePenalty: 12,
     /** Penalty when a shop or restaurant is full, bonus for a good visit. */
@@ -264,13 +273,39 @@ export const BALANCE = {
    * `moodPerDay` changes the tenants' mood every night.
    */
   rentLevels: [
-    { price: 0.7, findTenant: 1.8, moodPerDay: 4 },
+    { price: 0.7, findTenant: 1.8, moodPerDay: 5 },
     { price: 1, findTenant: 1, moodPerDay: 0 },
-    { price: 1.4, findTenant: 0.4, moodPerDay: -6 },
+    { price: 1.4, findTenant: 0.4, moodPerDay: -12 },
   ],
 
-  /** A new tenant pays this many days of rent up front as a deposit. */
+  /** A new tenant pays this many days of rent as a deposit. They get it back when they leave. */
   depositDays: 2,
+  /** Doing up a room after a tenant leaves costs this many days of rent. */
+  refurbishDays: 1,
+
+  /** City tax on rent and sales, by star rating (index = stars). A famous tower pays more. */
+  taxRate: [0, 0, 0.1, 0.25, 0.35, 0.4],
+
+  /**
+   * Offices only come easily while there are homes for their staff: the tower can take `free`
+   * offices plus `perHome` for every rented apartment. Beyond that, demand drops to `low`.
+   */
+  officeDemand: { free: 6, perHome: 3, low: 0.12 },
+
+  bank: {
+    /** Most you can borrow, per star. */
+    limitPerStar: 100_000,
+    /** Borrow and repay in steps of this size. */
+    step: 50_000,
+    interestPerDay: 0.03,
+    /** After this many nights in the red the bank takes over. */
+    redNights: 3,
+    /** Money after the one-time rescue. */
+    rescueMoney: 75_000,
+  },
+
+  /** The final exam at five stars: keep this up for `days` days in a row. */
+  finale: { days: 3, mood: 65, waitMinutes: 5 },
 
   /** Chance per game hour that a vacant, reachable office or apartment finds a tenant. */
   rentChancePerHour: 0.35,
@@ -282,8 +317,8 @@ export const BALANCE = {
   stars: [
     { stars: 2, population: 80, needs: null },
     { stars: 3, population: 250, needs: 'security' },
-    { stars: 4, population: 600, needs: 'vip' },
-    { stars: 5, population: 1200, needs: 'metro' },
+    { stars: 4, population: 550, needs: 'vip' },
+    { stars: 5, population: 800, needs: 'metro' },
   ],
   /** Visitor multiplier per star rating (index = stars). */
   visitorBoost: [0, 1, 1, 1.5, 2, 2.6],
@@ -358,9 +393,43 @@ export const GOALS = [
   { id: 'net100k', type: 'dailyNet', target: 100_000, reward: 100_000 },
   { id: 'star4', type: 'stars', target: 4, reward: 150_000 },
   { id: 'height30', type: 'height', target: 30, reward: 200_000 },
-  { id: 'pop1000', type: 'population', target: 1000, reward: 250_000 },
+  { id: 'pop1000', type: 'population', target: 700, reward: 250_000 },
   { id: 'star5', type: 'stars', target: 5, reward: 500_000 },
 ] as const;
 
 /** How many goals are shown at once. */
 export const ACTIVE_GOALS = 3;
+
+/** What a tenant can wish for. Every tenant has two wishes. */
+export const WISHES = {
+  /** Tower rating from which tenants may ask for this. */
+  stars: { quiet: 1, view: 1, lift: 1, cheap: 1, food: 2, shop: 2, safe: 2, parking: 2 },
+  /** Mood change every night for a wish that is met or missed. */
+  met: 3,
+  missed: -4,
+  /** "View" needs at least this floor. */
+  viewFloor: 5,
+  /** "Fast lift" needs an average wait of at most this many minutes. */
+  liftMinutes: 3,
+  /** "Food" and "shop" need one within this many floors. */
+  nearFloors: 8,
+  /** A tenant complains out loud below this mood. */
+  complainBelow: 45,
+} as const;
+
+export type Wish = keyof typeof WISHES.stars;
+export const WISH_KINDS = Object.keys(WISHES.stars) as Wish[];
+
+/** Questions from tenants that the player answers with yes or no. */
+export const REQUESTS = {
+  chancePerDay: 0.55,
+  /** Minutes the player has to answer; no answer counts as no. */
+  minutes: 600,
+  repair: { cost: 4_000, yes: 14, no: -14 },
+  discount: { yes: 15, no: -10 },
+  party: { yes: 16, no: -8, neighbours: -7 },
+  /** A tenant offers money for something the neighbours won't like. */
+  advert: { pay: 8_000, yes: -10, no: 4 },
+} as const;
+
+export type RequestKind = 'repair' | 'discount' | 'party' | 'advert';
