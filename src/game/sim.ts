@@ -1,11 +1,11 @@
-import { BALANCE, type RoomKind } from '../config/balance';
+import { ACTIVE_GOALS, BALANCE, EVENTS, GOALS, type RoomKind } from '../config/balance';
 import { Router, type Leg, type Spot } from './routing';
 import type { Room, Shaft, Stairs } from './world';
-import { World } from './world';
+import { World, liftStats, liftUpgradeCost } from './world';
 
 const DAY = 24 * 60;
 
-export type PersonKind = 'worker' | 'resident' | 'guest' | 'visitor';
+export type PersonKind = 'worker' | 'resident' | 'guest' | 'visitor' | 'vip';
 export type PersonState = 'away' | 'walking' | 'waiting' | 'riding' | 'climbing' | 'inside';
 export type Errand = 'home' | 'out' | 'eat' | 'shop';
 
@@ -52,6 +52,10 @@ export interface Person {
   todo: { at: number; go: Errand }[];
   /** Visitors and hotel guests disappear once they leave. */
   transient: boolean;
+  /** Where someone coming from outside enters (e.g. a metro platform); any entrance when unset. */
+  startAt?: Spot;
+  /** When the current trip started, for the VIP's verdict. */
+  tripStart?: number;
   look: Look;
 }
 
@@ -60,6 +64,9 @@ export interface GameMessage {
   time: number;
   kind: 'info' | 'good' | 'bad' | 'star';
 }
+
+/** What the next star needs besides people: a security post, a happy VIP, or a metro station. */
+export type StarNeed = 'security' | 'vip' | 'metro';
 
 export interface DayReport {
   day: number;
@@ -74,6 +81,34 @@ export interface SimTexts {
   movedOut(kind: RoomKind, floor: number): string;
   dayReport(r: DayReport): string;
   newStar(stars: number): string;
+  event(m: EventMessage): string;
+}
+
+/** Things that happen in the tower that the player should hear about. */
+export type EventMessage =
+  | { type: 'vipComing'; hour: number }
+  | { type: 'vipHappy'; reward: number }
+  | { type: 'vipUnhappy'; minutes: number }
+  | { type: 'fireStart'; kind: RoomKind; floor: number }
+  | { type: 'fireOut'; kind: RoomKind; floor: number; cost: number }
+  | { type: 'fireLost'; kind: RoomKind; floor: number }
+  | { type: 'conventionStart' }
+  | { type: 'conventionEnd' }
+  | { type: 'blackoutStart' }
+  | { type: 'blackoutEnd' }
+  | { type: 'broke' }
+  | { type: 'starNeeds'; need: StarNeed }
+  | { type: 'goalDone'; id: string; reward: number }
+  | { type: 'allGoals' };
+
+/** Sounds the simulation asks for; the audio layer plays and empties the list. */
+export type SoundCue = 'cash' | 'ding' | 'star' | 'alarm' | 'event' | 'bad' | 'good' | 'train' | 'moveIn';
+
+/** An event that is running now, for the status chip in the top bar. */
+export interface ActiveEvent {
+  kind: 'vip' | 'fire' | 'convention' | 'blackout';
+  /** Absolute minutes when it ends (or the VIP arrives); 0 when open ended. */
+  until: number;
 }
 
 /** Money popping up somewhere in the tower, for the floating "+ €" effect. */
@@ -90,6 +125,21 @@ export interface SimData {
   visitorDebt: number;
   salesToday: number;
   people: Person[];
+  events?: EventState;
+  vipWins?: number;
+  history?: DayReport[];
+  goalsDone?: string[];
+}
+
+export type Goal = (typeof GOALS)[number];
+
+interface EventState {
+  conventionUntil: number;
+  blackoutFrom: number;
+  blackoutUntil: number;
+  vipAt: number;
+  vipId: number;
+  lastTrain: number;
 }
 
 const SKIN = [0xf1c7a0, 0xe0ac7e, 0xc68c5c, 0x9a6640, 0x6e4628];
@@ -99,6 +149,7 @@ const TOPS: Record<PersonKind, number[]> = {
   resident: [0xd9534f, 0x4f81bd, 0x6aa84f, 0xf0a030, 0x8064a2, 0x2aa198],
   guest: [0xffffff, 0xc9b28a, 0x7aa6c2, 0xe6a1a8],
   visitor: [0xe8505b, 0xf9d56e, 0x14b1ab, 0x9b5de5, 0xf15bb5, 0x00bbf9, 0x7bd389],
+  vip: [0xd4af37],
 };
 const BOTTOMS = [0x2c2f3a, 0x3d4a5c, 0x5a4632, 0x22262e, 0x6b7a8f];
 
@@ -117,10 +168,19 @@ export class Simulation {
   messageCount = 0;
   /** Money effects since the renderer last looked; it empties this list. */
   readonly moneyPops: MoneyPop[] = [];
+  /** Sounds since the audio layer last looked; it empties this list. */
+  readonly sounds: SoundCue[] = [];
+  private ev: EventState = { conventionUntil: 0, blackoutFrom: 0, blackoutUntil: 0, vipAt: 0, vipId: 0, lastTrain: 0 };
   minutes: number;
   /** Speed multiplier, 0 means paused. */
   speed = 1;
   stars = 1;
+  /** Number of VIP visits that went well. */
+  vipWins = 0;
+  /** Ids of goals already reached. */
+  readonly goalsDone = new Set<string>();
+  /** Reports of the last days, newest last. */
+  readonly history: DayReport[] = [];
   private nextPersonId = 1;
   private lastHour: number;
   private visitorDebt = 0;
@@ -141,6 +201,10 @@ export class Simulation {
       this.visitorDebt = data.visitorDebt;
       this.salesToday = data.salesToday;
       for (const p of data.people) this.people.set(p.id, p);
+      if (data.events) this.ev = { ...this.ev, ...data.events };
+      this.vipWins = data.vipWins ?? 0;
+      if (data.history) this.history.push(...data.history);
+      for (const id of data.goalsDone ?? []) this.goalsDone.add(id);
     }
     this.lastHour = Math.floor(this.minutes / 60);
   }
@@ -153,6 +217,10 @@ export class Simulation {
       visitorDebt: this.visitorDebt,
       salesToday: this.salesToday,
       people: [...this.people.values()],
+      events: { ...this.ev },
+      vipWins: this.vipWins,
+      history: [...this.history],
+      goalsDone: [...this.goalsDone],
     };
   }
 
@@ -182,6 +250,22 @@ export class Simulation {
     return next ? next.population : null;
   }
 
+  /** What the next star still needs besides people, or null if nothing (or no next star). */
+  get missingForNextStar(): StarNeed | null {
+    const next = BALANCE.stars.find((s) => s.stars === this.stars + 1);
+    if (!next || !next.needs) return null;
+    const has = (kind: RoomKind) => [...this.world.rooms.values()].some((r) => r.kind === kind);
+    if (next.needs === 'security' && has('security')) return null;
+    if (next.needs === 'metro' && has('metro')) return null;
+    if (next.needs === 'vip' && this.vipWins > 0) return null;
+    return next.needs;
+  }
+
+  get hasSecurity(): boolean {
+    for (const r of this.world.rooms.values()) if (r.kind === 'security' && r.fire === 0) return true;
+    return false;
+  }
+
   isUnlocked(stars: number): boolean {
     return this.stars >= stars;
   }
@@ -207,9 +291,139 @@ export class Simulation {
       this.lastHour = hour;
       this.onHour();
     }
+    if (Math.floor(before / 5) !== Math.floor(this.minutes / 5)) this.checkGoals();
+    this.stepEvents(dt);
     this.spawnVisitors(dt);
     for (const p of [...this.people.values()]) this.stepPerson(p, dt);
-    for (const s of this.world.shafts.values()) this.stepCar(s, dt);
+    if (!this.blackout) for (const s of this.world.shafts.values()) this.stepCar(s, dt);
+  }
+
+  /** True while the power is out and elevators stand still. */
+  get blackout(): boolean {
+    return this.minutes >= this.ev.blackoutFrom && this.minutes < this.ev.blackoutUntil;
+  }
+
+  /** Events running now, for the top bar. */
+  get activeEvents(): ActiveEvent[] {
+    const out: ActiveEvent[] = [];
+    if (this.minutes < this.ev.conventionUntil) out.push({ kind: 'convention', until: this.ev.conventionUntil });
+    if (this.blackout) out.push({ kind: 'blackout', until: this.ev.blackoutUntil });
+    if (this.ev.vipAt || this.ev.vipId) out.push({ kind: 'vip', until: this.ev.vipAt });
+    if ([...this.world.rooms.values()].some((r) => r.fire > 0)) out.push({ kind: 'fire', until: 0 });
+    return out;
+  }
+
+  /** Daily rent of an office or apartment: higher floors pay more. */
+  /** Rent minus upkeep that midnight will bring, at the current occupancy. */
+  get dailyBalance(): number {
+    let total = 0;
+    for (const room of this.world.rooms.values()) {
+      const spec = BALANCE.rooms[room.kind];
+      if (room.rented) total += this.rentOf(room);
+      if ('upkeepPerDay' in spec) total -= spec.upkeepPerDay;
+    }
+    for (const s of this.world.shafts.values()) total -= liftStats(s).upkeepPerDay;
+    return total + this.parking.used * BALANCE.rooms.parking.feePerSpace;
+  }
+
+  /** What one night in this hotel room costs at its rent level. */
+  hotelPriceOf(room: Room): number {
+    return Math.round((BALANCE.rooms.hotel.incomePerNight * BALANCE.rentLevels[room.rentLevel ?? 1].price) / 10) * 10;
+  }
+
+  /** Buy the next upgrade for a lift. Returns the cost paid, or null if maxed out or too expensive. */
+  upgradeLift(shaft: Shaft): number | null {
+    const cost = liftUpgradeCost(shaft);
+    if (cost === null || this.world.money < cost) return null;
+    this.world.money -= cost;
+    shaft.level++;
+    this.world.version++;
+    return cost;
+  }
+
+  /** The goals the player is working on now. */
+  get activeGoals(): Goal[] {
+    return GOALS.filter((g) => !this.goalsDone.has(g.id)).slice(0, ACTIVE_GOALS);
+  }
+
+  /** How far along a goal is, as [current, target]. */
+  goalProgress(goal: Goal): [number, number] {
+    const rooms = [...this.world.rooms.values()];
+    let now = 0;
+    switch (goal.type) {
+      case 'rented':
+        now = rooms.filter((r) => r.kind === goal.kind && r.rented).length;
+        break;
+      case 'rooms':
+        now = rooms.filter((r) => r.kind === goal.kind).length;
+        break;
+      case 'height':
+        now = Math.max(0, ...this.world.floors().filter((f) => this.world.cells[f].some((c) => c.base !== 'none')));
+        break;
+      case 'population':
+        now = this.population;
+        break;
+      case 'dailyNet': {
+        const d = this.history[this.history.length - 1];
+        now = d ? d.rent + d.sales - d.upkeep : 0;
+        break;
+      }
+      case 'parking': {
+        const p = this.parking;
+        now = p.want > 0 && p.have >= p.want ? 1 : 0;
+        break;
+      }
+      case 'stars':
+        now = this.stars;
+        break;
+      case 'liftLevel':
+        now = Math.max(0, ...[...this.world.shafts.values()].map((s) => s.level));
+        break;
+      case 'vipWins':
+        now = this.vipWins;
+        break;
+    }
+    return [Math.min(now, goal.target), goal.target];
+  }
+
+  /** Pay out every active goal that has been reached. */
+  private checkGoals(): void {
+    for (const goal of this.activeGoals) {
+      const [now, target] = this.goalProgress(goal);
+      if (now < target) continue;
+      this.goalsDone.add(goal.id);
+      this.world.money += goal.reward;
+      this.tell({ type: 'goalDone', id: goal.id, reward: goal.reward }, 'good', 'star');
+      if (this.goalsDone.size === GOALS.length) this.tell({ type: 'allGoals' }, 'star', 'star');
+    }
+  }
+
+  /** Parking spaces wanted by tenants, spaces built, and spaces in use. */
+  get parking(): { want: number; have: number; used: number } {
+    const spec = BALANCE.rooms.parking;
+    let want = 0;
+    let have = 0;
+    for (const r of this.world.rooms.values()) {
+      if (r.kind === 'office' && r.rented) want += spec.wantOffice;
+      if (r.kind === 'apartment' && r.rented) want += spec.wantApartment;
+      if (r.kind === 'parking' && r.fire === 0) have += spec.spaces;
+    }
+    return { want, have, used: Math.min(want, have) };
+  }
+
+  /** Cycle a room's price: low, normal, high. Returns false for rooms without rent. */
+  cycleRentLevel(room: Room): boolean {
+    if (room.kind !== 'office' && room.kind !== 'apartment' && room.kind !== 'hotel') return false;
+    room.rentLevel = (room.rentLevel + 1) % BALANCE.rentLevels.length;
+    this.world.version++;
+    return true;
+  }
+
+  rentOf(room: Room): number {
+    const spec = BALANCE.rooms[room.kind];
+    if (!('rentPerDay' in spec)) return 0;
+    const level = BALANCE.rentLevels[room.rentLevel ?? 1];
+    return Math.round((spec.rentPerDay * level.price * (1 + BALANCE.rentBonusPerFloor * Math.max(0, room.floor - 1))) / 10) * 10;
   }
 
   private say(text: string, kind: GameMessage['kind'] = 'info'): void {
@@ -222,35 +436,82 @@ export class Simulation {
     return a + (b - a) * this.rng();
   }
 
-  private earn(amount: number, room: Room): void {
+  /** Deposits paid by new tenants today, reported together with the rent. */
+  private depositsToday = 0;
+
+  private earn(amount: number, room: Room, show = true): void {
     this.world.money += amount;
     this.salesToday += amount;
     room.earnedToday += amount;
+    if (!show) return;
     this.moneyPops.push({ amount, floor: room.floor, x: this.world.roomCenter(room) });
     if (this.moneyPops.length > 60) this.moneyPops.shift();
+    this.cue('cash');
+  }
+
+  private cue(sound: SoundCue): void {
+    if (this.sounds.length < 30) this.sounds.push(sound);
+  }
+
+  private tell(m: EventMessage, kind: GameMessage['kind'] = 'info', sound?: SoundCue): void {
+    this.say(this.texts.event(m), kind);
+    if (sound) this.cue(sound);
   }
 
   // ---- Calendar ---------------------------------------------------------
 
   private onHour(): void {
     const hour = Math.floor(this.hourOfDay);
+    const park = this.parking;
+    const parkingFree = park.have > park.want;
     for (const room of this.world.rooms.values()) {
       if (room.rented) continue;
+      let pull = BALANCE.rentLevels[room.rentLevel].findTenant;
+      if (parkingFree && (room.kind === 'office' || room.kind === 'apartment')) pull *= BALANCE.rooms.parking.tenantBoost;
       if (room.kind === 'office' || room.kind === 'apartment') {
-        if (this.rng() < BALANCE.rentChancePerHour && this.reachableFromStreet(room)) this.moveIn(room);
-      } else if (room.kind === 'hotel' && hour === 16) {
-        const chance = BALANCE.rooms.hotel.bookingChance * (room.mood / 100) * Math.min(1, BALANCE.visitorBoost[this.stars]);
+        if (this.rng() < BALANCE.rentChancePerHour * pull && this.reachableFromStreet(room)) this.moveIn(room);
+      } else if (room.kind === 'hotel' && hour === 16 && !room.dirty) {
+        const chance = Math.min(1, BALANCE.rooms.hotel.bookingChance * pull) * (room.mood / 100) * Math.min(1, BALANCE.visitorBoost[this.stars]);
         if (this.rng() < chance && this.reachableFromStreet(room)) this.bookHotel(room);
       }
     }
+    this.cleanHotelRooms(hour);
+    if (hour === 6) this.rollEvents();
     this.checkStars();
   }
 
+  /** Cleaners make dirty hotel rooms ready for the next guest. */
+  private cleanHotelRooms(hour: number): void {
+    const spec = BALANCE.rooms.housekeeping;
+    const dirty = [...this.world.rooms.values()].filter((r) => r.kind === 'hotel' && r.dirty && r.fire === 0);
+    if (!dirty.length) return;
+    const posts = [...this.world.rooms.values()].filter((r) => r.kind === 'housekeeping' && r.fire === 0).length;
+    if (posts && hour >= spec.hours[0] && hour < spec.hours[1]) {
+      for (const r of dirty.slice(0, posts * spec.roomsPerHour)) r.dirty = false;
+      this.world.version++;
+    } else if (!posts && hour === 15) {
+      for (const r of dirty) if (this.rng() < spec.withoutChance) r.dirty = false;
+      this.world.version++;
+    }
+  }
+
+  private warnedNeed: StarNeed | null = null;
+
   private checkStars(): void {
     const next = this.nextStarAt;
-    if (next !== null && this.population >= next) {
+    if (next === null || this.population < next) return;
+    const need = this.missingForNextStar;
+    if (need) {
+      if (this.warnedNeed !== need) {
+        this.warnedNeed = need;
+        this.tell({ type: 'starNeeds', need }, 'info', 'event');
+      }
+      return;
+    }
+    {
       this.stars++;
       this.say(this.texts.newStar(this.stars), 'star');
+      this.cue('star');
     }
   }
 
@@ -259,20 +520,176 @@ export class Simulation {
     let upkeep = 0;
     for (const room of this.world.rooms.values()) {
       const spec = BALANCE.rooms[room.kind];
-      if ('rentPerDay' in spec && room.rented) rent += spec.rentPerDay;
+      if ('rentPerDay' in spec && room.rented) rent += this.rentOf(room);
       if ('upkeepPerDay' in spec) upkeep += spec.upkeepPerDay;
       room.earnedToday = 0;
     }
-    for (const s of this.world.shafts.values()) upkeep += BALANCE.transport[s.kind].upkeepPerDay;
+    for (const s of this.world.shafts.values()) upkeep += liftStats(s).upkeepPerDay;
+    const park = this.parking;
+    rent += park.used * BALANCE.rooms.parking.feePerSpace;
+    const parkingShort = this.stars >= 3 && park.want > park.have;
     this.world.money += rent - upkeep;
+    rent += this.depositsToday;
+    this.depositsToday = 0;
+    this.history.push({ day: this.day - 1, rent, upkeep, sales: this.salesToday });
+    if (this.history.length > 14) this.history.shift();
     this.say(this.texts.dayReport({ day: this.day - 1, rent, upkeep, sales: this.salesToday }), rent + this.salesToday >= upkeep ? 'info' : 'bad');
     this.salesToday = 0;
 
+    if (this.world.money < 0) this.tell({ type: 'broke' }, 'bad', 'bad');
     for (const room of [...this.world.rooms.values()]) {
+      if ((room.kind === 'office' || room.kind === 'apartment') && room.rented) {
+        const short = parkingShort ? BALANCE.rooms.parking.shortMoodPenalty : 0;
+        room.mood = Math.max(0, Math.min(100, room.mood + BALANCE.rentLevels[room.rentLevel].moodPerDay - short));
+      }
       if ((room.kind === 'office' || room.kind === 'apartment') && room.rented && room.mood < BALANCE.mood.moveOutBelow) this.moveOut(room);
     }
     const dayStart = Math.floor(this.minutes / DAY) * DAY;
     for (const p of this.people.values()) if (!p.transient) this.planDay(p, dayStart);
+  }
+
+  // ---- Events -----------------------------------------------------------
+
+  /** Each morning, maybe start one event for today. */
+  private rollEvents(): void {
+    if (this.day < EVENTS.firstDay) return;
+    const rooms = [...this.world.rooms.values()];
+    const venues = rooms.filter((r) => r.kind === 'restaurant' || r.kind === 'shop' || r.kind === 'hotel');
+    const dayStart = Math.floor(this.minutes / DAY) * DAY;
+    const r = this.rng();
+    let acc = 0;
+    const roll = (chance: number) => r < (acc += chance);
+    if (roll(EVENTS.convention.chance) && this.stars >= EVENTS.convention.stars && venues.length) {
+      this.ev.conventionUntil = dayStart + EVENTS.convention.hours[1] * 60;
+      this.tell({ type: 'conventionStart' }, 'good', 'event');
+    } else if (roll(this.missingForNextStar === 'vip' ? EVENTS.vip.neededChance : EVENTS.vip.chance) && this.stars >= EVENTS.vip.stars && venues.length && !this.ev.vipId) {
+      const hour = Math.floor(this.rand(11, 18));
+      this.ev.vipAt = dayStart + hour * 60;
+      this.tell({ type: 'vipComing', hour }, 'info', 'event');
+    } else if (roll(EVENTS.blackout.chance) && this.stars >= EVENTS.blackout.stars && this.world.shafts.size) {
+      this.ev.blackoutFrom = dayStart + this.rand(9, 17) * 60;
+      this.ev.blackoutUntil = this.ev.blackoutFrom + EVENTS.blackout.minutes;
+    } else if (roll(EVENTS.fire.chance * (this.hasSecurity ? EVENTS.fire.securityChanceFactor : 1)) && this.stars >= EVENTS.fire.stars && rooms.length >= EVENTS.fire.minRooms) {
+      const candidates = rooms.filter((x) => x.kind !== 'metro');
+      const target = candidates[Math.floor(this.rng() * candidates.length)];
+      if (target) this.startFire(target);
+    }
+  }
+
+  private wasBlackout = false;
+
+  private stepEvents(dt: number): void {
+    // Convention ends.
+    if (this.ev.conventionUntil && this.minutes >= this.ev.conventionUntil) {
+      this.ev.conventionUntil = 0;
+      this.tell({ type: 'conventionEnd' });
+    }
+    // Power cut starts and ends.
+    const out = this.blackout;
+    if (out !== this.wasBlackout) {
+      this.wasBlackout = out;
+      if (out) this.tell({ type: 'blackoutStart' }, 'bad', 'bad');
+      else this.tell({ type: 'blackoutEnd' }, 'good');
+    }
+    // The VIP arrives.
+    if (this.ev.vipAt && this.minutes >= this.ev.vipAt) {
+      this.ev.vipAt = 0;
+      const vip = this.newPerson('vip', 0, true);
+      this.ev.vipId = vip.id;
+      const options = [...this.world.rooms.values()].filter((r) => (r.kind === 'restaurant' || r.kind === 'shop' || r.kind === 'hotel') && r.fire === 0);
+      // The VIP likes the highest place in the tower.
+      options.sort((a, b) => b.floor - a.floor);
+      if (options[0]) {
+        vip.returnTo = 'out';
+        this.startTrip(vip, options[0], options[0].id);
+      }
+      if (vip.state === 'away') {
+        this.removePerson(vip.id);
+        this.ev.vipId = 0;
+        this.tell({ type: 'vipUnhappy', minutes: 0 }, 'bad', 'bad');
+      }
+    }
+    if (this.ev.vipId && !this.people.has(this.ev.vipId)) this.ev.vipId = 0;
+    // Fires burn, spread and destroy.
+    for (const room of [...this.world.rooms.values()]) {
+      if (room.fire <= 0) continue;
+      const before = room.fire;
+      room.fire += dt;
+      room.mood = Math.max(0, room.mood - dt * 0.1);
+      const every = EVENTS.fire.spreadEvery;
+      const tick = Math.floor(before / every) !== Math.floor(room.fire / every);
+      if (tick && !this.hasSecurity && this.rng() < EVENTS.fire.spreadChance) {
+        const next = this.neighbours(room).filter((n) => n.fire === 0);
+        if (next.length) this.startFire(next[Math.floor(this.rng() * next.length)], false);
+      }
+      if (room.fire >= EVENTS.fire.burnMinutes) this.burnDown(room);
+    }
+  }
+
+  /** Rooms next to or right above/below a room. */
+  private neighbours(room: Room): Room[] {
+    const out = new Set<Room>();
+    const w = this.world;
+    for (const [f, x] of [
+      [room.floor, room.x - 1],
+      [room.floor, room.x + room.width],
+      ...Array.from({ length: room.width }, (_, i) => [room.floor + 1, room.x + i]),
+      ...Array.from({ length: room.width }, (_, i) => [room.floor - 1, room.x + i]),
+    ]) {
+      const id = w.cell(f, x)?.occupant;
+      const r = id ? w.rooms.get(id) : undefined;
+      if (r) out.add(r);
+    }
+    return [...out];
+  }
+
+  startFire(room: Room, announce = true): void {
+    room.fire = 0.01;
+    room.mood = Math.max(0, room.mood - 10);
+    if (announce) this.tell({ type: 'fireStart', kind: room.kind, floor: room.floor }, 'bad', 'alarm');
+    else this.cue('alarm');
+    // Everyone inside gets out.
+    for (const p of this.people.values()) {
+      if (p.state === 'inside' && p.atRoom === room.id) this.startTrip(p, null, room.id);
+    }
+  }
+
+  get extinguishCost(): number {
+    return EVENTS.fire.extinguishCost * (this.hasSecurity ? EVENTS.fire.securityCostFactor : 1);
+  }
+
+  /** Call the fire brigade for a burning room. Returns false if it isn't burning or there's no money. */
+  extinguish(room: Room): boolean {
+    if (room.fire <= 0) return false;
+    const cost = this.extinguishCost;
+    room.fire = 0;
+    this.world.money -= cost;
+    this.tell({ type: 'fireOut', kind: room.kind, floor: room.floor, cost }, 'good', 'good');
+    return true;
+  }
+
+  private burnDown(room: Room): void {
+    this.tell({ type: 'fireLost', kind: room.kind, floor: room.floor }, 'bad', 'bad');
+    this.world.demolish(room.floor, room.x);
+    this.onRoomRemoved(room);
+  }
+
+  private judgeVip(p: Person): void {
+    this.ev.vipId = 0;
+    const minutes = this.minutes - (p.tripStart ?? this.minutes);
+    if (minutes <= EVENTS.vip.goodTripMinutes) {
+      const reward = EVENTS.vip.rewardPerStar * this.stars;
+      this.world.money += reward;
+      const room = this.world.rooms.get(p.atRoom);
+      if (room) this.moneyPops.push({ amount: reward, floor: room.floor, x: this.world.roomCenter(room) });
+      for (const r of this.world.rooms.values()) r.mood = Math.min(100, r.mood + EVENTS.vip.moodEffect);
+      this.vipWins++;
+      this.tell({ type: 'vipHappy', reward }, 'good', 'star');
+    } else {
+      for (const r of this.world.rooms.values()) r.mood = Math.max(0, r.mood - EVENTS.vip.moodEffect);
+      this.tell({ type: 'vipUnhappy', minutes: Math.round(minutes) }, 'bad', 'bad');
+    }
+    p.stayUntil = this.minutes + 40;
   }
 
   // ---- Tenants, guests and visitors -------------------------------------
@@ -328,6 +745,14 @@ export class Simulation {
       if (arriveNow) this.addTodo(p, this.minutes + this.rand(5, 60), 'home');
     }
     this.say(this.texts.movedIn(room.kind, room.floor), 'good');
+    // New tenants pay a deposit up front, so building pays off right away.
+    const deposit = this.rentOf(room) * BALANCE.depositDays;
+    if (deposit > 0) {
+      this.world.money += deposit;
+      this.depositsToday += deposit;
+      this.moneyPops.push({ amount: deposit, floor: room.floor, x: this.world.roomCenter(room) });
+      this.cue('cash');
+    }
   }
 
   private moveOut(room: Room): void {
@@ -364,14 +789,38 @@ export class Simulation {
       const rush = room.kind === 'restaurant' ? (hour >= 12 && hour < 14) || (hour >= 18 && hour < 21) ? 1.5 : 0.4 : 1;
       perHour += spec.visitorsPerHour * rush * (0.3 + room.mood / 100);
     }
-    perHour *= BALANCE.visitorBoost[this.stars];
-    this.visitorDebt += (perHour * dt) / 60;
+    // Metro stations bring passengers who come to shop and eat.
+    const metros = [...this.world.rooms.values()].filter((r) => r.kind === 'metro' && r.fire === 0);
+    const metroSpec = BALANCE.rooms.metro;
+    const metroOpen = hour >= metroSpec.open[0] && hour < metroSpec.open[1];
+    const venueHours = perHour > 0;
+    let metroPerHour = metroOpen && venueHours ? metros.length * metroSpec.visitorsPerHour : 0;
+    const boost = BALANCE.visitorBoost[this.stars] * (this.minutes < this.ev.conventionUntil ? EVENTS.convention.boost : 1);
+    perHour *= boost;
+    metroPerHour *= boost;
+    this.visitorDebt += ((perHour + metroPerHour) * dt) / 60;
     while (this.visitorDebt >= 1) {
       this.visitorDebt -= 1;
       const p = this.newPerson('visitor', 0, true);
+      // Some visitors arrive by metro; they enter on the platform and pay a fare.
+      if (metros.length && this.rng() < metroPerHour / (perHour + metroPerHour)) {
+        const m = metros[Math.floor(this.rng() * metros.length)];
+        p.startAt = { floor: m.floor, x: m.x + 2 + this.rng() * (m.width - 4) };
+        this.earn(metroSpec.incomePerVisit, m, false);
+      }
       // Pick an errand in proportion to what is open.
       p.todo.push({ at: this.minutes, go: this.rng() < this.shareOf('shop', hour) ? 'shop' : 'eat' });
     }
+    // Trains arrive every few minutes (just for show and sound).
+    if (metros.length && metroOpen && this.minutes - this.ev.lastTrain >= metroSpec.trainEvery) {
+      this.ev.lastTrain = this.minutes;
+      this.cue('train');
+    }
+  }
+
+  /** Minutes since the last train arrived, for the metro animation. */
+  get minutesSinceTrain(): number {
+    return this.minutes - this.ev.lastTrain;
   }
 
   /** Share of open shops among open shops and restaurants. */
@@ -397,7 +846,10 @@ export class Simulation {
     const home = this.world.rooms.get(p.homeId);
     if (home && p.transient) {
       home.peopleIds = home.peopleIds.filter((x) => x !== id);
-      if (home.kind === 'hotel' && home.peopleIds.length === 0) home.rented = false;
+      if (home.kind === 'hotel' && home.peopleIds.length === 0) {
+        home.rented = false;
+        home.dirty = true;
+      }
     }
     for (const s of this.world.shafts.values()) {
       s.waiting = s.waiting.filter((w) => w !== id);
@@ -443,10 +895,11 @@ export class Simulation {
   /** Is there any way from the street to this room? */
   private reachableFromStreet(room: Room): boolean {
     const target = { floor: room.floor, x: this.world.roomCenter(room) };
-    return this.world.entrances().some((x) => this.router.find({ floor: 0, x }, target) !== null);
+    return this.world.entrances().some((e) => this.router.find(e, target) !== null);
   }
 
   private isOpen(room: Room): boolean {
+    if (room.fire > 0) return false;
     if (room.kind !== 'shop' && room.kind !== 'restaurant') return true;
     const [a, b] = BALANCE.rooms[room.kind].open;
     const h = this.hourOfDay;
@@ -491,11 +944,11 @@ export class Simulation {
       case 'home': {
         if (p.atRoom === p.homeId) return;
         const home = w.rooms.get(p.homeId);
-        if (!home) return;
+        if (!home || home.fire > 0) return;
         this.startTrip(p, home, home.id);
         if (home.kind === 'hotel' && p.state !== 'away') {
           // Guests pay when they check in; one payment per room.
-          if (home.peopleIds[0] === p.id) this.earn(BALANCE.rooms.hotel.incomePerNight, home);
+          if (home.peopleIds[0] === p.id) this.earn(this.hotelPriceOf(home), home);
         }
         return;
       }
@@ -526,8 +979,8 @@ export class Simulation {
     const entrances = w.entrances();
     const target: Spot | null = room ? { floor: room.floor, x: room.x + 1 + this.rng() * (room.width - 2) } : null;
     let best: { legs: Leg[]; cost: number; start: Spot } | null = null;
-    const starts: Spot[] = p.state === 'away' ? entrances.map((x) => ({ floor: 0, x })) : [this.spotOf(p)];
-    const ends: Spot[] = target ? [target] : entrances.map((x) => ({ floor: 0, x }));
+    const starts: Spot[] = p.state === 'away' ? (p.startAt ? [p.startAt] : entrances) : [this.spotOf(p)];
+    const ends: Spot[] = target ? [target] : entrances;
     for (const start of starts) {
       for (const end of ends) {
         const r = this.router.find(start, end);
@@ -542,6 +995,8 @@ export class Simulation {
       return;
     }
     this.leaveRoom(p);
+    p.startAt = undefined;
+    p.tripStart = this.minutes;
     p.floor = best.start.floor;
     p.x = best.start.x;
     p.tripTo = room ? room.id : 0;
@@ -641,6 +1096,7 @@ export class Simulation {
     if (!room) return this.abortTrip(p);
     p.state = 'inside';
     p.atRoom = room.id;
+    if (p.kind === 'vip') this.judgeVip(p);
     if (room.kind === 'shop' || room.kind === 'restaurant') {
       const spec = BALANCE.rooms[room.kind];
       if (room.visitors >= spec.capacity || !this.isOpen(room)) {
@@ -743,7 +1199,7 @@ export class Simulation {
   /** First floor from `start` (inclusive) in direction `dir` where the car should stop. */
   private scan(shaft: Shaft, start: number, dir: -1 | 1): number | null {
     const car = shaft.car;
-    const hasRoom = car.riders.length < BALANCE.transport[shaft.kind].capacity;
+    const hasRoom = car.riders.length < liftStats(shaft).capacity;
     for (let f = start; f >= shaft.bottom && f <= shaft.top; f += dir) {
       if (car.riders.some((id) => this.destOf(id) === f)) return f;
       const calls = this.callsAt(shaft, f);
@@ -765,7 +1221,7 @@ export class Simulation {
       if ((car.state as string) !== 'moving') return;
     }
     // Moving: travel, checking every floor we pass.
-    let budget = BALANCE.transport[shaft.kind].speed * dt;
+    let budget = liftStats(shaft).speed * dt;
     while (budget > 0 && car.state === 'moving') {
       const dir = car.dir as -1 | 1;
       const next = dir > 0 ? Math.floor(car.floor + 1e-6) + 1 : Math.ceil(car.floor - 1e-6) - 1;
@@ -821,7 +1277,7 @@ export class Simulation {
     const car = shaft.car;
     const floor = Math.round(car.floor);
     car.floor = floor;
-    const spec = BALANCE.transport[shaft.kind];
+    const spec = liftStats(shaft);
 
     for (const id of [...car.riders]) {
       if (this.destOf(id) !== floor) continue;
@@ -865,5 +1321,6 @@ export class Simulation {
     car.dir = dir;
     car.state = 'doors';
     car.timer = spec.doorMinutes;
+    this.cue('ding');
   }
 }

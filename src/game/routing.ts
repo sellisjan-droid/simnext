@@ -1,5 +1,5 @@
 import { BALANCE } from '../config/balance';
-import type { World } from './world';
+import { liftStats, type World } from './world';
 
 /** One step of a trip. */
 export type Leg =
@@ -35,7 +35,7 @@ export class Router {
   private readonly world: World;
   private builtVersion = -1;
   private stops: Stop[] = [];
-  private byFloor: number[][] = [];
+  private byFloor: Record<number, number[]> = {};
 
   constructor(world: World) {
     this.world = world;
@@ -44,7 +44,8 @@ export class Router {
   private rebuild(): void {
     const w = this.world;
     this.stops = [];
-    this.byFloor = Array.from({ length: w.maxFloor + 1 }, () => []);
+    this.byFloor = {};
+    for (const f of w.floors()) this.byFloor[f] = [];
     const add = (s: Stop) => {
       this.byFloor[s.floor].push(this.stops.length);
       this.stops.push(s);
@@ -62,7 +63,7 @@ export class Router {
   private rideCost(a: Stop, b: Stop): number {
     if (a.stairs) return BALANCE.transport.stairs.climbMinutes * Math.abs(a.floor - b.floor);
     const shaft = this.world.shafts.get(a.tid)!;
-    const spec = BALANCE.transport[shaft.kind];
+    const spec = liftStats(shaft);
     const queue = shaft.waiting.length / spec.capacity;
     return BALANCE.people.rideOverheadMinutes + queue * 4 + Math.abs(a.floor - b.floor) / spec.speed;
   }

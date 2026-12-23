@@ -1,8 +1,8 @@
 import { Container, Graphics, Text } from 'pixi.js';
 import { BALANCE } from '../config/balance';
 import type { Look, Person, Simulation } from '../game/sim';
-import type { Room } from '../game/world';
-import { roomSpots } from './building';
+import { liftStats, type Room } from '../game/world';
+import { BAY_W, roomSpots } from './building';
 import { CELL_W, FLOOR_H, SLAB, floorSurface, floorTop, seededRandom } from './geometry';
 
 /** Visible part of the world, in world pixels. */
@@ -110,7 +110,7 @@ export class Actors {
 
     // Night shade over unlit parts of the building.
     if (dark > 0.02) {
-      for (let f = 0; f <= w.maxFloor; f++) {
+      for (const f of w.floors()) {
         const y = floorTop(f);
         if (y + FLOOR_H < view.y0 || y > view.y1) continue;
         let x = 0;
@@ -134,6 +134,11 @@ export class Actors {
     }
 
     const sleeping = hour >= 23 || hour < 6.5;
+    // Cars in the garages: one drawn car stands for a few parking spaces, fewer at night.
+    const park = sim.parking;
+    const bays = Math.floor((BALANCE.rooms.parking.width * CELL_W - 10) / BAY_W);
+    const daytime = hour >= 8 && hour < 18 ? 1 : 0.55;
+    const parked = { left: Math.round((park.used / BALANCE.rooms.parking.spaces) * bays * daytime) };
     for (const room of w.rooms.values()) {
       const px = room.x * CELL_W;
       const y = floorTop(room.floor);
@@ -145,7 +150,10 @@ export class Actors {
       const people = inside.get(room.id) ?? [];
       const venue = room.kind === 'shop' || room.kind === 'restaurant';
       const open = venue && isOpen(room, hour);
-      const lit = venue ? open : people.length > 0 && !(sleeping && room.kind !== 'office');
+      const metroOpen = room.kind === 'metro' && hour >= BALANCE.rooms.metro.open[0] && hour < BALANCE.rooms.metro.open[1];
+      const lit = room.fire > 0 || room.kind === 'security' || room.kind === 'housekeeping' || room.kind === 'parking' || (room.kind === 'metro' ? metroOpen : venue ? open : people.length > 0 && !(sleeping && room.kind !== 'office'));
+      if (room.kind === 'metro') this.drawTrain(g, room, metroOpen);
+      if (room.kind === 'parking') this.drawCars(g, room, parked);
       if (dark > 0.02) {
         if (lit) {
           g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0xffc860, alpha: dark * 0.14 });
@@ -154,12 +162,14 @@ export class Actors {
           g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0x050816, alpha: dark * 0.78 });
         }
       }
-      if (!lit && !venue && room.kind !== 'hotel' && !room.rented) {
+      if (sim.blackout && room.fire === 0) g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0x050816, alpha: 0.3 });
+      if (!lit && !venue && room.kind !== 'hotel' && room.kind !== 'metro' && room.kind !== 'security' && room.kind !== 'housekeeping' && room.kind !== 'parking' && !room.rented) {
         g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0x1a1f2b, alpha: 0.28 });
       }
 
       // People inside.
       if (!(sleeping && room.kind !== 'office')) this.drawInside(g, room, people);
+      if (room.fire > 0) this.drawFire(g, room);
 
       // Mood light (green, orange, red) for rooms with tenants or customers.
       if (room.rented || venue) {
@@ -167,14 +177,22 @@ export class Actors {
         g.circle(px + pw - 7, y + 9, 2.6).fill(0x1b1f27).circle(px + pw - 7, y + 9, 2).fill(color);
       }
 
+      // Price tag: one green coin for a low price, three gold coins for a high one.
+      if (room.rentLevel !== 1 && (room.kind === 'office' || room.kind === 'apartment' || room.kind === 'hotel')) {
+        const coins = room.rentLevel === 0 ? 1 : 3;
+        const color = room.rentLevel === 0 ? 0x4cd964 : 0xf6c453;
+        for (let i = 0; i < coins; i++) g.circle(px + 8 + i * 5, y + 9, 2.4).fill(0x1b1f27).circle(px + 8 + i * 5, y + 9, 1.8).fill(color);
+      }
+
       // Signs.
       let sign: string | null = null;
       if ((room.kind === 'office' || room.kind === 'apartment') && !room.rented) sign = 'TE HUUR';
+      else if (room.kind === 'hotel' && room.dirty) sign = 'SCHOONMAKEN';
       else if (venue && !open) sign = 'GESLOTEN';
       else if (venue && room.visitors >= BALANCE.rooms[room.kind as 'shop' | 'restaurant'].capacity) sign = 'VOL';
       if (sign) {
         const sw = sign.length * 5 + 8;
-        g.roundRect(px + pw / 2 - sw / 2, y + 12, sw, 11, 2).fill(sign === 'TE HUUR' ? 0xd23c3c : sign === 'VOL' ? 0xe08a1e : 0x4a505a);
+        g.roundRect(px + pw / 2 - sw / 2, y + 12, sw, 11, 2).fill(sign === 'TE HUUR' ? 0xd23c3c : sign === 'SCHOONMAKEN' ? 0x2e86c1 : sign === 'VOL' ? 0xe08a1e : 0x4a505a);
       }
       this.signFor(room, sign);
     }
@@ -187,6 +205,7 @@ export class Actors {
         if (!inView(x - 10, feet - 20, 20, 20)) continue;
         const phase = p.x * 2.4;
         drawPerson(g, x, feet, p.look, p.facing, p.state === 'walking' ? 'walk' : 'stand', phase);
+        if (p.kind === 'vip') this.drawSparkle(g, x, feet - 20);
       } else if (p.state === 'climbing') {
         const leg = p.legs[0];
         if (leg?.type !== 'stairs') continue;
@@ -206,7 +225,7 @@ export class Actors {
       const ch = FLOOR_H - SLAB - 6;
       const top = -(car.floor + 1) * FLOOR_H + 6;
       if (!inView(px, top, cw, ch)) continue;
-      const spec = BALANCE.transport[s.kind];
+      const spec = liftStats(s);
       g.rect(px, top, cw, ch).fill(s.kind === 'express' ? 0xc9a13a : 0x9aa1ab);
       g.rect(px + 2, top + 2, cw - 4, ch - 4).fill(0xfff1c9);
       // Riders standing inside.
@@ -272,6 +291,90 @@ export class Actors {
     });
   }
 
+  /** Flames, smoke and a red glow over a burning room. */
+  private drawFire(g: Graphics, room: Room): void {
+    const px = room.x * CELL_W;
+    const y = floorTop(room.floor);
+    const pw = room.width * CELL_W;
+    const surf = floorSurface(room.floor);
+    const t = this.time;
+    const pulse = 0.25 + 0.12 * Math.sin(t * 9);
+    g.rect(px, y, pw, FLOOR_H - SLAB).fill({ color: 0xff3b10, alpha: pulse });
+    const grow = Math.min(1, room.fire / 40);
+    for (let fx = px + 6; fx < px + pw - 4; fx += 11) {
+      const h = (14 + 14 * grow) * (0.75 + 0.25 * Math.sin(t * 11 + fx * 0.7));
+      const sway = Math.sin(t * 7 + fx) * 2.5;
+      g.poly([fx - 6, surf, fx + 6, surf, fx + sway, surf - h]).fill({ color: 0xff6a00, alpha: 0.9 });
+      g.poly([fx - 3.5, surf, fx + 3.5, surf, fx + sway * 0.6, surf - h * 0.62]).fill({ color: 0xffd23f, alpha: 0.95 });
+    }
+    // Smoke rising out of the room.
+    for (let i = 0; i < 6; i++) {
+      const k = (t * 0.6 + i / 6) % 1;
+      const sx = px + pw * ((i * 0.37) % 1) + Math.sin(t + i) * 6;
+      g.circle(sx, y + 6 - k * 40, 5 + k * 9).fill({ color: 0x3a3a3a, alpha: 0.45 * (1 - k) });
+    }
+  }
+
+  private drawSparkle(g: Graphics, x: number, y: number): void {
+    const a = 0.6 + 0.4 * Math.sin(this.time * 6);
+    const r = 3.5;
+    g.poly([x, y - r, x + 1, y - 1, x + r, y, x + 1, y + 1, x, y + r, x - 1, y + 1, x - r, y, x - 1, y - 1]).fill({ color: 0xffe066, alpha: a });
+  }
+
+  /** Parked cars in a garage; `parked` holds how many cars are left to place. */
+  private drawCars(g: Graphics, room: Room, parked: { left: number }): void {
+    const px = room.x * CELL_W;
+    const surf = floorSurface(room.floor);
+    const colors = [0xd9534f, 0x2e86c1, 0xf4f4f4, 0x333333, 0x5cb85c, 0xf0ad4e, 0x8e44ad];
+    const bays = Math.floor((room.width * CELL_W - 10) / BAY_W);
+    for (let i = 0; i < bays && parked.left > 0; i++) {
+      // Leave a gap now and then so the garage doesn't look like a grid.
+      if ((room.id * 7 + i * 3) % 5 === 0 && parked.left < bays) continue;
+      parked.left--;
+      const cx = px + 8 + i * BAY_W;
+      const color = colors[(room.id + i * 5) % colors.length];
+      g.roundRect(cx, surf - 12, 24, 8, 3).fill(color);
+      g.roundRect(cx + 5, surf - 17, 13, 6, 2).fill(color);
+      g.rect(cx + 7, surf - 16, 4, 4).fill(0xbfe3f5);
+      g.rect(cx + 12, surf - 16, 4, 4).fill(0xbfe3f5);
+      g.circle(cx + 6, surf - 4, 2.6).fill(0x1b1b1b);
+      g.circle(cx + 18, surf - 4, 2.6).fill(0x1b1b1b);
+    }
+  }
+
+  /** A metro train that rolls in, waits and leaves again. */
+  private drawTrain(g: Graphics, room: Room, running: boolean): void {
+    if (!running) return;
+    const since = this.sim.minutesSinceTrain;
+    const px = room.x * CELL_W;
+    const pw = room.width * CELL_W;
+    const surf = floorSurface(room.floor);
+    let offset: number;
+    if (since < 1.2) offset = pw * Math.pow(1 - since / 1.2, 2);
+    else if (since < 4) offset = 0;
+    else if (since < 5.2) offset = -pw * Math.pow((since - 4) / 1.2, 2);
+    else return;
+    const top = surf - 32;
+    const clip = (x: number, w: number): [number, number] | null => {
+      const a = Math.max(px, x);
+      const b = Math.min(px + pw, x + w);
+      return b > a ? [a, b - a] : null;
+    };
+    const carW = 92;
+    for (let c = 0; c < Math.ceil(pw / carW); c++) {
+      const cx = px + offset + c * carW + 2;
+      const body = clip(cx, carW - 4);
+      if (!body) continue;
+      g.rect(body[0], top, body[1], 24).fill(0xf4f6f8);
+      g.rect(body[0], top + 15, body[1], 4).fill(0x2a6fdb);
+      g.rect(body[0], top + 22, body[1], 2).fill(0x555c66);
+      for (let wx = cx + 8; wx < cx + carW - 14; wx += 14) {
+        const win = clip(wx, 9);
+        if (win) g.rect(win[0], top + 4, win[1], 8).fill(since >= 1.2 && since < 4 ? 0xfff1c9 : 0x6fa8dc);
+      }
+    }
+  }
+
   private signFor(room: Room, label: string | null): void {
     let t = this.signs.get(room.id);
     if (!label) {
@@ -310,6 +413,9 @@ export class Actors {
       const len = c.long ? 56 : 34;
       const laneY = c.dir > 0 ? 27 : 43;
       if (c.x + len < view.x0 || c.x - len > view.x1) continue;
+      // Cars disappear where the street is cut away for a basement.
+      const cellX = Math.floor(c.x / CELL_W);
+      if (this.sim.world.hasBase(-1, cellX) || this.sim.world.hasBase(-1, cellX - 2) || this.sim.world.hasBase(-1, cellX + 2)) continue;
       const x = c.x - len / 2;
       g.rect(x, laneY - 10, len, 8).fill(c.long ? 0xf2c14e : c.color);
       if (c.long) g.rect(x + 3, laneY - 15, len - 6, 6).fill(0xf2c14e);

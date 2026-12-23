@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { BALANCE } from '../config/balance';
+import { BALANCE, GOALS } from '../config/balance';
 import { Simulation, type SimTexts } from './sim';
-import { World } from './world';
+import { World, liftStats } from './world';
 
-const texts: SimTexts = { movedIn: () => 'in', movedOut: () => 'out', dayReport: () => 'day', newStar: (s) => `star ${s}` };
+const texts: SimTexts = { movedIn: () => 'in', movedOut: () => 'out', dayReport: () => 'day', newStar: (s) => `star ${s}`, event: (m) => m.type };
 
 /** Deterministic random numbers so tests are repeatable. */
 function seeded(seed = 1): () => number {
@@ -136,10 +136,11 @@ describe('Simulation', () => {
   it('collects rent at midnight', () => {
     const { w, office } = smallTower();
     const sim = new Simulation(w, texts, seeded(5));
+    for (const g of GOALS) sim.goalsDone.add(g.id); // no goal rewards in this test
     sim.moveIn(office);
     const before = w.money;
     while (sim.day === 1) sim.step(0.25);
-    const expected = BALANCE.rooms.office.rentPerDay - BALANCE.transport.elevator.upkeepPerDay;
+    const expected = sim.rentOf(office) - BALANCE.transport.elevator.upkeepPerDay;
     expect(w.money - before).toBe(expected);
   });
 
@@ -224,5 +225,224 @@ describe('Simulation', () => {
     expect(sim2.minutes).toBe(sim.minutes);
     run(sim2, 24 * 60);
     expect(w2.money).toBeGreaterThan(0);
+  });
+
+  it('pays more rent on higher floors', () => {
+    const { w, office } = smallTower();
+    const sim = new Simulation(w, texts, seeded(1));
+    expect(sim.rentOf(office)).toBeGreaterThan(BALANCE.rooms.office.rentPerDay);
+  });
+});
+
+describe('Basements and metro', () => {
+  it('digs basements under built cells only', () => {
+    const w = new World(40, 10, 10_000_000, -3);
+    expect(w.planStrip('floor', -1, 0, 5).reason).toBe('noSupport');
+    w.buildStrip('lobby', 0, 0, 39);
+    expect(w.buildStrip('floor', -1, 0, 39).ok).toBe(true);
+    expect(w.planStrip('floor', -3, 0, 5).reason).toBe('noSupport');
+    expect(w.planRoom('office', -1, 0).reason).toBe('notInBasement');
+    expect(w.planRoom('metro', 1, 0).reason).toBe('basementOnly');
+    expect(w.planRoom('metro', -1, 2).ok).toBe(true);
+    expect(w.demolish(0, 3).reason).toBe('somethingBelow');
+    // Elevators can go down too.
+    expect(w.buildShaft('elevator', 0, 20, -1).ok).toBe(true);
+    const copy = World.fromData(JSON.parse(JSON.stringify(w.toData())));
+    expect(copy.hasBase(-1, 5)).toBe(true);
+  });
+
+  it('brings metro passengers to the shops', () => {
+    const w = new World(60, 10, 100_000_000, -3);
+    w.buildStrip('lobby', 0, 0, 59);
+    w.buildStrip('floor', -1, 0, 59);
+    const metro = w.buildRoom('metro', -1, 2)!;
+    w.buildStairs(-1, 40);
+    w.buildRoom('shop', 0, 10);
+    const sim = new Simulation(w, texts, seeded(5));
+    sim.stars = 3;
+    let fromMetro = 0;
+    for (let i = 0; i < (6 * 60) / 0.25; i++) {
+      sim.step(0.25);
+      for (const p of sim.people.values()) if (p.kind === 'visitor' && p.floor === -1 && p.state === 'walking') fromMetro++;
+    }
+    expect(metro.earnedToday).toBeGreaterThan(0);
+    expect(fromMetro).toBeGreaterThan(0);
+  });
+});
+
+describe('Events', () => {
+  it('fire spreads unless put out, and the brigade puts it out', () => {
+    const w = new World(60, 10, 100_000_000);
+    w.buildStrip('lobby', 0, 0, 59);
+    w.buildStrip('floor', 1, 0, 59);
+    const a = w.buildRoom('office', 1, 0)!;
+    w.buildRoom('office', 1, 9);
+    const sim = new Simulation(w, texts, seeded(3));
+    sim.startFire(a);
+    run(sim, 30);
+    const money = w.money;
+    expect(sim.extinguish(a)).toBe(true);
+    expect(a.fire).toBe(0);
+    expect(w.money).toBeLessThan(money);
+    sim.startFire(a);
+    run(sim, 200);
+    expect(w.rooms.has(a.id)).toBe(false); // burnt down
+  });
+
+  it('stops elevators during a blackout and runs events over many days', () => {
+    const { w, office } = smallTower(100_000_000);
+    w.buildRoom('restaurant', 0, 0);
+    const sim = new Simulation(w, texts, seeded(8));
+    sim.stars = 3;
+    sim.moveIn(office);
+    run(sim, 20 * 24 * 60);
+    const kinds = new Set(sim.messages.map((m) => m.text));
+    expect([...kinds].some((t) => ['conventionStart', 'vipComing', 'blackoutStart', 'fireStart'].includes(t))).toBe(true);
+  });
+});
+
+
+describe('Star requirements and security', () => {
+  it('holds back a star until its requirement is met', () => {
+    const { w } = smallTower(100_000_000);
+    const sim = new Simulation(w, texts, seeded(2));
+    sim.stars = 2;
+    // Pretend the tower is full of people.
+    Object.defineProperty(sim, 'population', { get: () => 10_000 });
+    run(sim, 61);
+    expect(sim.stars).toBe(2);
+    expect(sim.missingForNextStar).toBe('security');
+    expect(sim.messages.some((m) => m.text === 'starNeeds')).toBe(true);
+    expect(w.buildRoom('security', 0, 0)).not.toBeNull();
+    run(sim, 61);
+    expect(sim.stars).toBe(3);
+    expect(sim.missingForNextStar).toBe('vip');
+    sim.vipWins = 1;
+    run(sim, 61);
+    expect(sim.stars).toBe(4);
+    expect(sim.missingForNextStar).toBe('metro');
+  });
+
+  it('stops fire from spreading and makes the brigade cheaper', () => {
+    const w = new World(60, 10, 100_000_000);
+    w.buildStrip('lobby', 0, 0, 59);
+    w.buildStrip('floor', 1, 0, 59);
+    const a = w.buildRoom('office', 1, 0)!;
+    const b = w.buildRoom('office', 1, 9)!;
+    w.buildRoom('security', 0, 40);
+    const sim = new Simulation(w, texts, () => 0); // every spread roll would succeed
+    expect(sim.extinguishCost).toBe(5_000);
+    sim.startFire(a);
+    run(sim, 100);
+    expect(b.fire).toBe(0);
+  });
+
+  it('keeps day reports and VIP wins in the save', () => {
+    const { w, office } = smallTower();
+    const sim = new Simulation(w, texts, seeded(4));
+    sim.moveIn(office);
+    run(sim, 2 * 24 * 60);
+    expect(sim.history.length).toBe(2);
+    sim.vipWins = 2;
+    const loaded = new Simulation(World.fromData(w.toData()), texts, seeded(4), JSON.parse(JSON.stringify(sim.toData())));
+    expect(loaded.history).toEqual(sim.history);
+    expect(loaded.vipWins).toBe(2);
+  });
+});
+
+describe('Prices and cleaning', () => {
+  it('changes rent with the price level and makes high rent unpopular', () => {
+    const { w, office } = smallTower();
+    const sim = new Simulation(w, texts, seeded(5));
+    const normal = sim.rentOf(office);
+    sim.cycleRentLevel(office); // high
+    expect(office.rentLevel).toBe(2);
+    expect(sim.rentOf(office)).toBeGreaterThan(normal);
+    sim.cycleRentLevel(office); // low
+    expect(sim.rentOf(office)).toBeLessThan(normal);
+    sim.cycleRentLevel(office); // back to normal
+    expect(sim.rentOf(office)).toBe(normal);
+    // A tenant paying high rent ends up less happy than one paying normal rent.
+    const moodAfterDay = (level: number) => {
+      const t = smallTower();
+      const s = new Simulation(t.w, texts, seeded(5));
+      t.office.rentLevel = level;
+      s.moveIn(t.office);
+      run(s, 24 * 60);
+      return t.office.mood;
+    };
+    expect(moodAfterDay(2)).toBeLessThan(moodAfterDay(1));
+  });
+
+  it('needs hotel rooms cleaned before the next guest', () => {
+    const { w } = smallTower(100_000_000);
+    const hotel = w.buildRoom('hotel', 2, 22)!;
+    const sim = new Simulation(w, texts, () => 0.99);
+    sim.stars = 3;
+    hotel.dirty = true;
+    run(sim, 24 * 60);
+    expect(hotel.dirty).toBe(true); // no cleaners, unlucky roll
+    expect(hotel.rented).toBe(false);
+    w.buildRoom('housekeeping', 0, 0);
+    run(sim, 24 * 60);
+    expect(hotel.dirty).toBe(false);
+  });
+});
+
+describe('Lift upgrades', () => {
+  it('makes a lift faster and bigger for a price, up to the top level', () => {
+    const { w } = smallTower();
+    const sim = new Simulation(w, texts, seeded(6));
+    const shaft = [...w.shafts.values()][0];
+    const before = liftStats(shaft);
+    const money = w.money;
+    const cost = sim.upgradeLift(shaft);
+    expect(cost).toBeGreaterThan(0);
+    expect(w.money).toBe(money - cost!);
+    expect(liftStats(shaft).speed).toBeGreaterThan(before.speed);
+    expect(liftStats(shaft).capacity).toBeGreaterThan(before.capacity);
+    expect(sim.upgradeLift(shaft)).not.toBeNull();
+    expect(sim.upgradeLift(shaft)).toBeNull(); // maxed out
+    expect(World.fromData(JSON.parse(JSON.stringify(w.toData()))).shafts.get(shaft.id)!.level).toBe(2);
+  });
+});
+
+describe('Parking', () => {
+  it('earns per used space and upsets tenants when there is too little', () => {
+    const w = new World(60, 10, 100_000_000);
+    w.buildStrip('lobby', 0, 0, 59);
+    w.buildStrip('floor', -1, 0, 59);
+    w.buildStrip('floor', 1, 0, 59);
+    w.buildShaft('elevator', 0, 30, 1);
+    const offices = [0, 9, 18].map((x) => w.buildRoom('office', 1, x)!);
+    const sim = new Simulation(w, texts, seeded(7));
+    sim.stars = 3;
+    for (const o of offices) sim.moveIn(o);
+    expect(sim.parking).toEqual({ want: 9, have: 0, used: 0 });
+    const garage = w.buildRoom('parking', -1, 0);
+    expect(garage).not.toBeNull();
+    expect(w.planRoom('parking', 1, 40).reason).toBe('basementOnly');
+    expect(sim.parking.used).toBe(9);
+    const withParking = sim.dailyBalance;
+    w.demolish(-1, 0);
+    expect(sim.dailyBalance).toBe(withParking - 9 * BALANCE.rooms.parking.feePerSpace + BALANCE.rooms.parking.upkeepPerDay);
+  });
+});
+
+describe('Goals', () => {
+  it('pays a reward once a goal is reached and moves on to the next', () => {
+    const { w, office } = smallTower();
+    const sim = new Simulation(w, texts, seeded(9));
+    expect(sim.activeGoals[0].id).toBe('firstOffice');
+    expect(sim.goalProgress(sim.activeGoals[0])).toEqual([0, 1]);
+    sim.moveIn(office);
+    const money = w.money;
+    run(sim, 10);
+    expect(sim.goalsDone.has('firstOffice')).toBe(true);
+    expect(w.money).toBeGreaterThanOrEqual(money + 10_000);
+    expect(sim.activeGoals.map((g) => g.id)).not.toContain('firstOffice');
+    expect(sim.messages.some((m) => m.text === 'goalDone')).toBe(true);
+    const loaded = new Simulation(World.fromData(w.toData()), texts, seeded(9), JSON.parse(JSON.stringify(sim.toData())));
+    expect(loaded.goalsDone.has('firstOffice')).toBe(true);
   });
 });
